@@ -1,0 +1,19 @@
+# Environment secrets
+.env
+*.env
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Frontend
+node_modules/
+dist/
+
+# Local runtime files
+logs/
+Caddyfile.local
+start.sh

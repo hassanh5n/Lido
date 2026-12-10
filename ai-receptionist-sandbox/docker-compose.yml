@@ -1,0 +1,58 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - frontend_dist:/srv/frontend:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend-builder
+      - fastapi
+      - n8n
+
+  frontend-builder:
+    build:
+      context: ./frontend
+      args:
+        VITE_CTA_BOOKING_URL: ${CTA_BOOKING_URL}
+    volumes:
+      - frontend_dist:/dist_out
+    command: sh -c "cp -r /app/dist/* /dist_out/"
+
+  fastapi:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - redis
+      - n8n
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      - N8N_HOST=${DOMAIN}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=https
+      - WEBHOOK_URL=https://${DOMAIN}/
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD}
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  frontend_dist:
+  caddy_data:
+  caddy_config:
+  n8n_data:

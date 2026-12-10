@@ -1,0 +1,17 @@
+{$DOMAIN:localhost} {
+    encode gzip
+
+    handle /api/* {
+        reverse_proxy fastapi:8000
+    }
+
+    handle /webhook/* {
+        reverse_proxy n8n:5678
+    }
+
+    handle {
+        root * /srv/frontend
+        try_files {path} /index.html
+        file_server
+    }
+}

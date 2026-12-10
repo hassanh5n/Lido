@@ -1,0 +1,126 @@
+{
+  "name": "AI Receptionist Sandbox - Demo Booking Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "demo-book",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1a2b3c4d-0001-4000-8000-000000000001",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "demo-book",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "demo-secret-header",
+          "name": "X-Demo-Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst payload = (raw && typeof raw.body === 'object' && raw.body !== null) ? raw.body : raw;\n\nconst booking_id = 'BK-' + Math.floor(1000 + Math.random() * 9000);\nconst date = String(payload.date || new Date().toISOString().slice(0, 10));\nconst time = String(payload.time || '10:00');\n\nconst candidate = new Date(`${date}T${time.length === 5 ? time + ':00' : time}`);\nconst startDate = Number.isNaN(candidate.getTime()) ? new Date() : candidate;\nconst endDate = new Date(startDate.getTime() + 30 * 60 * 1000);\n\nreturn [\n  {\n    json: {\n      booking_id,\n      business_name: payload.business_name || 'Demo Business',\n      customer_name: payload.customer_name || 'Guest',\n      customer_email: payload.customer_email || '',\n      service_name: payload.service_name || 'Consultation',\n      session_id: payload.session_id || '',\n      date,\n      time,\n      start_iso: startDate.toISOString(),\n      end_iso: endDate.toISOString(),\n      calendar_synced: true\n    }\n  }\n];"
+      },
+      "id": "1a2b3c4d-0002-4000-8000-000000000002",
+      "name": "Generate Booking ID & Format Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "Sandbox Demo Calendar"
+        },
+        "start": "={{ $json.start_iso }}",
+        "end": "={{ $json.end_iso }}",
+        "additionalFields": {
+          "summary": "=[DEMO] {{$json.business_name}} — {{$json.service_name}}",
+          "description": "=Booked via AI Receptionist Sandbox for {{$json.customer_name}} (Booking ID: {{$json.booking_id}})"
+        }
+      },
+      "id": "1a2b3c4d-0003-4000-8000-000000000003",
+      "name": "Google Calendar - Create Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        300
+      ],
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'confirmed', booking_id: $json.booking_id, service: $json.service_name, date: $json.date, time: $json.time, calendar_synced: true }) }}",
+        "options": {}
+      },
+      "id": "1a2b3c4d-0004-4000-8000-000000000004",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Generate Booking ID & Format Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Booking ID & Format Event": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Create Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Create Event": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

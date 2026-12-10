@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: ai-receptionist-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: openai/gpt-oss-20b
+      - key: JINA_API_KEY
+        value: ""
+      - key: REDIS_URL
+        value: memory://
+      - key: N8N_WEBHOOK_URL
+        value: http://localhost:5678/webhook/demo-book
+      - key: N8N_DEMO_SECRET
+        value: dev-secret
