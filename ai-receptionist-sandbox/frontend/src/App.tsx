@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, RotateCcw, Workflow } from "lucide-react";
+import { ExternalLink, RotateCcw } from "lucide-react";
 import { ApiError, ingestUrl, sendChat } from "./api";
+import { Brand } from "./components/Brand";
+import { slipFromEvent } from "./components/BookingSlip";
+import { MAX_TURNS } from "./config";
 import { ChatPanel } from "./components/ChatPanel";
 import { CtaBanner } from "./components/CtaBanner";
 import { EventLog } from "./components/EventLog";
 import { ProfileCard } from "./components/ProfileCard";
 import { UrlEntry } from "./components/UrlEntry";
 import type { ChatMessage, EventLogItem, IngestResponse } from "./types";
-
-const MAX_TURNS = 15;
 
 export default function App() {
   const [urlInput, setUrlInput] = useState("");
@@ -22,6 +23,7 @@ export default function App() {
   const [chatError, setChatError] = useState<string | null>(null);
 
   const autoIngestedRef = useRef(false);
+  const seenEventIds = useRef(new Set<string>());
 
   const handleIngest = useCallback(async (targetUrl: string) => {
     setIngestError(null);
@@ -30,6 +32,7 @@ export default function App() {
 
     try {
       const data = await ingestUrl(targetUrl);
+      seenEventIds.current.clear();
       setSession(data);
       setEvents([]);
       setTurnsRemaining(MAX_TURNS);
@@ -77,12 +80,16 @@ export default function App() {
       const data = await sendChat(session.session_id, text);
       setTurnsRemaining(data.turns_remaining);
       setEvents(data.events);
+      const fresh = data.events.filter((e) => !seenEventIds.current.has(e.id));
+      data.events.forEach((e) => seenEventIds.current.add(e.id));
+      const booking = fresh.find((e) => slipFromEvent(e));
       setMessages((prev) => [
         ...prev,
         {
           id: `assistant-${Date.now()}`,
           role: "assistant",
           content: data.reply,
+          bookingEventId: booking?.id,
         },
       ]);
     } catch (err) {
@@ -98,6 +105,7 @@ export default function App() {
   };
 
   const handleReset = () => {
+    seenEventIds.current.clear();
     setSession(null);
     setMessages([]);
     setEvents([]);
@@ -119,64 +127,67 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="h-8 w-8 rounded-lg bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
-              <Workflow className="h-4 w-4 text-emerald-400" />
-            </div>
+    <div className="flex min-h-dvh flex-col">
+      <a
+        href="#chat"
+        className="sr-only z-30 rounded-lg bg-ink px-3 py-2 text-sm text-paper focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to the chat
+      </a>
+
+      <header className="glass sticky top-0 z-20 border-b border-ink/10 pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-16 max-w-[84rem] items-center justify-between gap-4 px-5 sm:px-8">
+          <div className="flex min-w-0 items-center gap-4">
+            <span className="hidden sm:block">
+              <Brand iconOnly />
+            </span>
             <div className="min-w-0">
-              <h1 className="font-semibold text-sm sm:text-base truncate">
+              <h1 className="truncate font-display text-lg font-medium leading-tight tracking-[-0.01em]">
                 {session.profile.business_name}
               </h1>
               <a
                 href={session.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 truncate max-w-xs sm:max-w-md"
+                className="flex max-w-[16rem] items-center gap-1 font-mono text-xs text-ink3 transition-colors duration-150 hover:text-ink sm:max-w-md"
               >
                 <span className="truncate">{session.url}</span>
-                <ExternalLink className="h-3 w-3 shrink-0" />
+                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
               </a>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-mono text-xs">
-              {session.pages_scraped} page{session.pages_scraped === 1 ? "" : "s"} &bull; {session.scrape_ms}ms
+          <div className="flex shrink-0 items-center gap-4">
+            <span className="hidden font-mono text-xs text-ink3 tnum md:block">
+              {session.pages_scraped} page{session.pages_scraped === 1 ? "" : "s"} read in {session.scrape_ms.toLocaleString("en-GB")} ms
             </span>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-medium transition-colors"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Try Another URL
+            <button type="button" onClick={handleReset} className="btn btn-ghost">
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+              <span className="hidden sm:inline">Try another URL</span>
+              <span className="sm:hidden">New URL</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-5 space-y-5">
+      <main id="chat" className="mx-auto w-full max-w-[84rem] flex-1 px-5 py-5 sm:px-8">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_26rem]">
+          <ChatPanel
+            businessName={session.profile.business_name}
+            messages={messages}
+            events={events}
+            turnsRemaining={turnsRemaining}
+            isSending={isSending}
+            error={chatError}
+            onSendMessage={(text) => void handleSendMessage(text)}
+            onReset={handleReset}
+          />
+
+          <aside className="space-y-5">
             <ProfileCard profile={session.profile} />
             <EventLog events={events} />
             <CtaBanner />
-          </div>
-
-          <div className="lg:col-span-7">
-            <ChatPanel
-              businessName={session.profile.business_name}
-              messages={messages}
-              turnsRemaining={turnsRemaining}
-              isSending={isSending}
-              error={chatError}
-              onSendMessage={(text) => void handleSendMessage(text)}
-              onReset={handleReset}
-            />
-          </div>
+          </aside>
         </div>
       </main>
     </div>

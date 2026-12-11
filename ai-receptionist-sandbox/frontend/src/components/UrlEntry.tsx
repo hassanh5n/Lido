@@ -1,11 +1,28 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, Globe, Loader2, Sparkles, Workflow } from "lucide-react";
+import { ArrowRight, Check, Globe, Loader2 } from "lucide-react";
 import { SAMPLE_PRESETS } from "../config";
+import { Brand } from "./Brand";
+import { FrontDeskPreview } from "./FrontDeskPreview";
 
 const LOADING_STAGES = [
-  "Fetching homepage & service pages...",
-  "Extracting treatments, pricing & hours...",
-  "Wiring n8n booking webhook...",
+  "Fetching homepage and service pages",
+  "Extracting treatments, pricing and hours",
+  "Wiring the n8n booking webhook",
+];
+
+const STEPS = [
+  {
+    title: "It reads your site",
+    body: "Fetches your homepage and service pages, then pulls out treatments, pricing and opening hours.",
+  },
+  {
+    title: "It answers like staff",
+    body: "Ask about services, prices or hours. Replies come from what your website actually says.",
+  },
+  {
+    title: "It books for real",
+    body: "A booking request fires an n8n webhook that creates a calendar event. The call appears live in the log.",
+  },
 ];
 
 interface UrlEntryProps {
@@ -16,142 +33,193 @@ interface UrlEntryProps {
   error: string | null;
 }
 
-export function UrlEntry({
-  url,
-  onUrlChange,
-  onSubmit,
-  isLoading,
-  error,
-}: UrlEntryProps) {
-  const [stageIndex, setStageIndex] = useState(0);
+export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEntryProps) {
+  const [stage, setStage] = useState(0);
 
+  // Advance through the stages once and rest on the last one, rather than looping.
   useEffect(() => {
     if (!isLoading) {
-      setStageIndex(0);
+      setStage(0);
       return;
     }
-
-    const interval = window.setInterval(() => {
-      setStageIndex((prev) => (prev + 1) % LOADING_STAGES.length);
-    }, 2000);
-
-    return () => window.clearInterval(interval);
+    const id = window.setInterval(
+      () => setStage((s) => Math.min(s + 1, LOADING_STAGES.length - 1)),
+      2200,
+    );
+    return () => window.clearInterval(id);
   }, [isLoading]);
 
-  const handleFormSubmit = (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!url.trim() || isLoading) return;
+    if (isLoading) return;
+    if (!url.trim()) {
+      document.getElementById("site-url")?.focus();
+      return;
+    }
     onSubmit(url.trim());
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="bg-slate-900 text-white border-b border-slate-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center">
-              <Workflow className="h-4 w-4 text-emerald-400" />
-            </div>
-            <span className="font-semibold tracking-tight text-sm sm:text-base">
-              AI Receptionist Sandbox
-            </span>
-          </div>
-          <span className="text-xs font-mono text-slate-400 bg-slate-800/80 border border-slate-700 px-2.5 py-1 rounded-full">
-            FastAPI + n8n Live Pipeline
-          </span>
+    <div className="flex min-h-dvh flex-col">
+      <a
+        href="#start"
+        className="sr-only z-30 rounded-lg bg-ink px-3 py-2 text-sm text-paper focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to the demo form
+      </a>
+
+      <header className="glass sticky top-0 z-20 border-b border-ink/10 pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
+          <Brand />
+          <span className="hidden font-mono text-xs text-ink3 sm:block">FastAPI · n8n</span>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-2xl">
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium mb-4">
-              <Sparkles className="h-3.5 w-3.5" />
-              Trained-on-Their-Site Live Demo
-            </div>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 mb-3">
-              Test an AI Receptionist Trained on Your Website
+      <main id="start" className="flex-1">
+        <section className="mx-auto grid min-h-[calc(100dvh-4rem)] max-w-6xl items-center gap-12 px-5 py-12 sm:px-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16 lg:py-16">
+          <div className="animate-rise">
+            <h1 className="font-display text-[clamp(2.5rem,5.4vw,3.75rem)] font-medium leading-[1.02] tracking-[-0.03em]">
+              An AI receptionist that already knows your business
             </h1>
-            <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
-              Paste your clinic, salon, or studio URL. In ~8 seconds, chat with an AI booking agent wired live to an n8n calendar workflow.
+            <p className="mt-5 max-w-[34rem] text-lg leading-relaxed text-ink2">
+              Paste your clinic, salon or studio URL. In about eight seconds you can chat with a
+              booking agent wired to a live n8n calendar workflow.
             </p>
-          </div>
 
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
-            <form onSubmit={handleFormSubmit} className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Globe className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={url}
-                  onChange={(e) => onUrlChange(e.target.value)}
-                  placeholder="https://yourclinic.co.uk"
-                  disabled={isLoading}
-                  aria-label="Business website URL"
-                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 disabled:bg-slate-100 disabled:text-slate-500 text-sm sm:text-base"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isLoading || !url.trim()}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white font-medium text-sm sm:text-base hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Building...
-                  </>
-                ) : (
-                  <>
-                    Build Live Demo
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </button>
-            </form>
-
-            {isLoading && (
-              <div className="mt-4 flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-900 text-slate-100 text-sm">
-                <Loader2 className="h-4 w-4 text-emerald-400 animate-spin shrink-0" />
-                <span className="font-mono text-xs sm:text-sm">
-                  {LOADING_STAGES[stageIndex]}
-                </span>
-              </div>
-            )}
-
-            {error && !isLoading && (
-              <div
-                role="alert"
-                className="mt-4 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm"
-              >
-                {error}
-              </div>
-            )}
-
-            <div className="mt-5 pt-4 border-t border-slate-100">
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2.5">
-                Or try a sample preset
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {SAMPLE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.url}
-                    type="button"
+            <form onSubmit={handleSubmit} className="mt-8 max-w-[34rem]" noValidate>
+              <label htmlFor="site-url" className="sr-only">
+                Business website URL
+              </label>
+              <div className="flex flex-col gap-1.5 rounded-2xl border border-ink/15 bg-surface p-1.5 transition-[border-color,box-shadow] duration-200 focus-within:border-ring focus-within:shadow-[0_0_0_4px_rgb(var(--accent)/0.45)] sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Globe
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink3"
+                    aria-hidden
+                  />
+                  <input
+                    id="site-url"
+                    name="url"
+                    type="text"
+                    inputMode="url"
+                    autoComplete="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={url}
+                    onChange={(e) => onUrlChange(e.target.value)}
+                    placeholder="yourclinic.co.uk"
                     disabled={isLoading}
-                    onClick={() => {
-                      onUrlChange(preset.url);
-                      onSubmit(preset.url);
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 text-xs font-medium transition-colors disabled:opacity-50"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+                    className="w-full min-w-0 bg-transparent py-3 pl-10 pr-3 text-base text-ink outline-none placeholder:text-ink3 focus-visible:outline-none disabled:text-ink3"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="btn btn-ink min-h-12 px-5 text-base"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                      Building…
+                    </>
+                  ) : (
+                    <>
+                      Build my demo
+                      <ArrowRight className="h-4 w-4" aria-hidden />
+                    </>
+                  )}
+                </button>
               </div>
-            </div>
+
+              <div className="mt-5 min-h-[7.5rem]" aria-live="polite">
+                {error && !isLoading && (
+                  <p
+                    role="alert"
+                    className="mb-4 rounded-xl border border-err/30 bg-err/10 px-4 py-3 text-sm text-err"
+                  >
+                    {error}
+                  </p>
+                )}
+
+                {isLoading ? (
+                  <ol className="space-y-2.5">
+                    {LOADING_STAGES.map((label, i) => {
+                      const done = i < stage;
+                      const active = i === stage;
+                      return (
+                        <li
+                          key={label}
+                          className={`flex items-center gap-3 text-sm transition-colors duration-300 ${
+                            done || active ? "text-ink" : "text-ink3"
+                          }`}
+                        >
+                          <span
+                            className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
+                              done ? "border-ok bg-ok text-surface" : "border-ink/20"
+                            }`}
+                          >
+                            {done ? (
+                              <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
+                            ) : active ? (
+                              <Loader2 className="h-3 w-3 animate-spin text-ink3" aria-hidden />
+                            ) : null}
+                          </span>
+                          {label}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <div>
+                    <p className="mb-2.5 text-sm text-ink3">Or try a sample site</p>
+                    <div className="flex flex-wrap gap-2">
+                      {SAMPLE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.url}
+                          type="button"
+                          onClick={() => {
+                            onUrlChange(preset.url);
+                            onSubmit(preset.url);
+                          }}
+                          className="btn btn-ghost min-h-10 bg-surface/60"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </form>
           </div>
-        </div>
+
+          <div className="animate-rise [animation-delay:120ms]">
+            <FrontDeskPreview />
+          </div>
+        </section>
+
+        <section className="border-t border-ink/10">
+          <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-3 md:gap-0">
+            {STEPS.map((step, i) => (
+              <div
+                key={step.title}
+                className={`md:px-8 ${i === 0 ? "md:pl-0" : "md:border-l md:border-ink/10"} ${
+                  i === STEPS.length - 1 ? "md:pr-0" : ""
+                }`}
+              >
+                <h2 className="font-display text-xl font-medium tracking-[-0.01em]">{step.title}</h2>
+                <p className="mt-2 text-[15px] leading-relaxed text-ink2">{step.body}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       </main>
+
+      <footer className="border-t border-ink/10 pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto max-w-6xl px-5 py-6 text-sm text-ink3 sm:px-8">
+          Sandbox demo. Each session is limited to 15 turns.
+        </div>
+      </footer>
     </div>
   );
 }

@@ -41,4 +41,6 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** Set when this reply triggered a successful booking tool call. */
+  bookingEventId?: string;
 }

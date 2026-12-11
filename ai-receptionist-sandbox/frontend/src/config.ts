@@ -19,3 +19,5 @@ export const SAMPLE_PRESETS: SamplePreset[] = [
 ];
 
 export const CTA_BOOKING_URL = import.meta.env.VITE_CTA_BOOKING_URL || "#";
+
+export const MAX_TURNS = 15;

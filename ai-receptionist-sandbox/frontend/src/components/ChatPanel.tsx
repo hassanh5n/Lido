@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Bot, RotateCcw, Send, User } from "lucide-react";
-import type { ChatMessage } from "../types";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { AlertCircle, ArrowUp, RotateCcw } from "lucide-react";
+import { MAX_TURNS } from "../config";
+import type { ChatMessage, EventLogItem } from "../types";
+import { BookingSlip, slipFromEvent } from "./BookingSlip";
 
 const STARTER_CHIPS = [
   "What services and prices do you offer?",
@@ -8,9 +10,24 @@ const STARTER_CHIPS = [
   "I'd like to book an appointment",
 ];
 
+export function Bubble({ role, children }: { role: "user" | "assistant"; children: ReactNode }) {
+  return (
+    <div
+      className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${
+        role === "user"
+          ? "ml-auto rounded-br-md bg-ink text-paper"
+          : "mr-auto rounded-bl-md bg-sunk text-ink"
+      }`}
+    >
+      {children}
+    </div>
+  );
+}
+
 interface ChatPanelProps {
   businessName: string;
   messages: ChatMessage[];
+  events: EventLogItem[];
   turnsRemaining: number;
   isSending: boolean;
   error: string | null;
@@ -21,6 +38,7 @@ interface ChatPanelProps {
 export function ChatPanel({
   businessName,
   messages,
+  events,
   turnsRemaining,
   isSending,
   error,
@@ -28,127 +46,131 @@ export function ChatPanel({
   onReset,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
+  // Scroll the conversation itself, never the page.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = scrollRef.current;
+    if (!el) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: calm ? "auto" : "smooth" });
   }, [messages, isSending]);
 
-  const isDisabled = isSending || turnsRemaining <= 0;
-  const showStarterChips = messages.length <= 1 && turnsRemaining > 0;
+  // Pointer devices start ready to type; touch devices don't get a surprise keyboard.
+  useEffect(() => {
+    if (window.matchMedia("(pointer: fine)").matches) inputRef.current?.focus();
+  }, []);
+
+  const limitReached = turnsRemaining <= 0;
+  const showStarters = messages.length <= 1 && !limitReached;
+  const low = turnsRemaining <= 3;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed || isDisabled) return;
+    const text = input.trim();
+    if (!text || isSending || limitReached) return;
     setInput("");
-    onSendMessage(trimmed);
+    onSendMessage(text);
   };
 
   return (
-    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[640px] lg:h-[calc(100vh-8.5rem)] min-h-[520px] overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/70">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-8 w-8 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0">
-            <Bot className="h-4 w-4" />
+    <section
+      aria-label="Chat with the receptionist"
+      className="panel flex h-[min(40rem,calc(100dvh-7.5rem))] min-h-[28rem] flex-col overflow-hidden shadow-[0_24px_48px_-32px_rgb(var(--ink)/0.4)] lg:sticky lg:top-[5.25rem] lg:h-[calc(100dvh-6.5rem)]"
+    >
+      <div className="flex items-center justify-between gap-4 border-b border-ink/10 px-5 py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sage ring-4 ring-sage/25" aria-hidden />
+          <div className="min-w-0">
+            <h2 className="truncate font-display text-lg font-medium leading-tight tracking-[-0.01em]">
+              Receptionist
+            </h2>
+            <p className="truncate text-xs text-ink3">{businessName}</p>
           </div>
-          <h2 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
-            {businessName} — AI Receptionist
-          </h2>
         </div>
 
-        <span
-          className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-medium border ${
-            turnsRemaining <= 3
-              ? "bg-amber-50 text-amber-800 border-amber-200"
-              : "bg-slate-100 text-slate-700 border-slate-200"
-          }`}
-        >
-          {turnsRemaining}/15 turns left
-        </span>
+        <div className="shrink-0 text-right" role="status">
+          <p className={`text-xs tnum ${low ? "font-medium text-warn" : "text-ink3"}`}>
+            {turnsRemaining} of {MAX_TURNS} turns left
+          </p>
+          <div className="mt-1.5 h-1 w-24 overflow-hidden rounded-full bg-ink/10">
+            <div
+              className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                low ? "bg-warn" : "bg-ink"
+              }`}
+              style={{ width: `${Math.max(0, (turnsRemaining / MAX_TURNS) * 100)}%` }}
+            />
+          </div>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <div
+        ref={scrollRef}
+        role="log"
+        aria-live="polite"
+        aria-label="Conversation"
+        className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-5"
+      >
         {messages.map((msg) => {
-          const isUser = msg.role === "user";
+          const slip = msg.bookingEventId
+            ? slipFromEvent(events.find((e) => e.id === msg.bookingEventId) ?? ({} as EventLogItem))
+            : null;
           return (
-            <div
-              key={msg.id}
-              className={`flex items-start gap-2.5 ${
-                isUser ? "justify-end" : "justify-start"
-              }`}
-            >
-              {!isUser && (
-                <div className="h-7 w-7 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0 mt-0.5">
-                  <Bot className="h-3.5 w-3.5" />
-                </div>
-              )}
-
-              <div
-                className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
-                  isUser
-                    ? "bg-slate-900 text-white rounded-br-md"
-                    : "bg-slate-100 text-slate-800 rounded-bl-md border border-slate-200/70"
-                }`}
-              >
-                {msg.content}
-              </div>
-
-              {isUser && (
-                <div className="h-7 w-7 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
-                  <User className="h-3.5 w-3.5" />
-                </div>
-              )}
+            <div key={msg.id} className="animate-rise space-y-3">
+              <Bubble role={msg.role}>{msg.content}</Bubble>
+              {slip && <BookingSlip slip={slip} />}
             </div>
           );
         })}
 
         {isSending && (
-          <div className="flex items-start gap-2.5">
-            <div className="h-7 w-7 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0 mt-0.5">
-              <Bot className="h-3.5 w-3.5" />
-            </div>
-            <div className="px-4 py-3 rounded-2xl rounded-bl-md bg-slate-100 border border-slate-200/70 flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-slate-400 animate-bounce [animation-delay:-0.3s]" />
-              <span className="h-2 w-2 rounded-full bg-slate-400 animate-bounce [animation-delay:-0.15s]" />
-              <span className="h-2 w-2 rounded-full bg-slate-400 animate-bounce" />
-            </div>
+          <div
+            className="mr-auto flex w-fit animate-rise items-center gap-1.5 rounded-2xl rounded-bl-md bg-sunk px-4 py-3.5"
+            role="status"
+            aria-label="Receptionist is typing"
+          >
+            {[0, 1, 2].map((i) => (
+              <span
+                key={i}
+                className="h-1.5 w-1.5 animate-dot rounded-full bg-ink2"
+                style={{ animationDelay: `${i * 160}ms` }}
+              />
+            ))}
           </div>
         )}
-
-        <div ref={endRef} />
       </div>
 
       {error && (
         <div
           role="alert"
-          className="mx-4 mb-3 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm flex items-center justify-between gap-3"
+          className="mx-4 mb-3 flex items-center justify-between gap-3 rounded-xl border border-err/30 bg-err/10 px-3.5 py-2.5 text-sm text-err"
         >
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            {error}
+          </span>
           <button
             type="button"
             onClick={onReset}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-red-200 hover:bg-red-100 text-red-900 text-xs font-medium"
+            className="btn btn-ghost min-h-9 shrink-0 border-err/30 px-3 text-err hover:bg-err/10"
           >
-            <RotateCcw className="h-3 w-3" />
-            Try Another URL
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+            Try another URL
           </button>
         </div>
       )}
 
-      <div className="p-4 border-t border-slate-100 bg-slate-50/50 space-y-3">
-        {showStarterChips && (
+      <div className="space-y-3 border-t border-ink/10 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {showStarters && (
           <div className="flex flex-wrap gap-2">
             {STARTER_CHIPS.map((chip) => (
               <button
                 key={chip}
                 type="button"
-                disabled={isDisabled}
+                disabled={isSending}
                 onClick={() => onSendMessage(chip)}
-                className="px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-slate-400 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors disabled:opacity-50"
+                className="btn btn-ghost min-h-10 whitespace-normal py-1.5 text-left"
               >
                 {chip}
               </button>
@@ -157,26 +179,33 @@ export function ChatPanel({
         )}
 
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          <label htmlFor="chat-message" className="sr-only">
+            Message
+          </label>
           <input
+            id="chat-message"
+            ref={inputRef}
+            name="message"
             type="text"
+            autoComplete="off"
+            enterKeyHint="send"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            disabled={limitReached}
             placeholder={
-              turnsRemaining <= 0
-                ? "Demo turn limit reached. Start a new demo to continue."
-                : "Ask about services, hours, or book an appointment..."
+              limitReached
+                ? "Turn limit reached. Start a new demo to continue"
+                : "Ask a question or book a visit…"
             }
-            disabled={isDisabled}
-            aria-label="Chat message"
-            className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
+            className="field min-h-11 px-4 py-2.5"
           />
           <button
             type="submit"
-            disabled={isDisabled || !input.trim()}
+            disabled={isSending || limitReached || !input.trim()}
             aria-label="Send message"
-            className="inline-flex items-center justify-center h-10 w-10 rounded-xl bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0"
+            className="btn btn-ink h-11 w-11 shrink-0 rounded-xl p-0"
           >
-            <Send className="h-4 w-4" />
+            <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden />
           </button>
         </form>
       </div>

@@ -1,3 +1,119 @@
+@import "@fontsource-variable/fraunces";
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/geist-mono";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Warm paper neutrals, ink text, one clay accent. Channels are space-separated
+   RGB so Tailwind opacity modifiers keep working. */
+:root {
+  color-scheme: light dark;
+  --paper: 245 240 230;
+  --surface: 251 248 241;
+  --sunk: 234 227 210;
+  --ink: 30 59 47;
+  --ink2: 62 88 74;
+  --ink3: 96 108 80;
+  --accent: 200 180 138;
+  --on-accent: 30 59 47;
+  --ring: 30 59 47;
+  --ok: 52 112 76;
+  --warn: 150 88 8;
+  --err: 160 48 40;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: 15 28 22;
+    --surface: 23 41 32;
+    --sunk: 11 21 16;
+    --ink: 245 240 230;
+    --ink2: 205 200 182;
+    --ink3: 152 164 134;
+    --accent: 200 180 138;
+    --on-accent: 30 59 47;
+    --ring: 200 180 138;
+    --ok: 150 196 140;
+    --warn: 226 172 90;
+    --err: 240 138 124;
+  }
+}
+
+@layer base {
+  html {
+    background: rgb(var(--paper));
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+    font-feature-settings: "ss01", "cv11";
+    text-rendering: optimizeLegibility;
+    caret-color: rgb(var(--ink));
+  }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  button, a, input { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  ::selection { background: rgb(var(--accent) / 0.55); color: rgb(var(--ink)); }
+  :focus-visible {
+    outline: 2px solid rgb(var(--ring));
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  /* Themed scrollbars, so the parts the browser draws still belong to the page. */
+  * { scrollbar-width: thin; scrollbar-color: rgb(var(--ink) / 0.22) transparent; }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-thumb { background: rgb(var(--ink) / 0.22); border-radius: 8px; }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* Controls share one radius, one press response and one focus treatment. */
+  .btn {
+    @apply inline-flex min-h-10 select-none items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-medium;
+    transition: background-color 160ms, color 160ms, border-color 160ms, transform 120ms, opacity 160ms;
+  }
+  .btn:active:not(:disabled) { transform: scale(0.97); }
+  .btn:disabled { @apply cursor-not-allowed opacity-45; }
+  .btn-ink { @apply bg-ink text-paper hover:bg-ink/85; }
+  .btn-accent { @apply bg-accent text-on-accent hover:brightness-105; }
+  .btn-ghost { @apply border border-ink/15 bg-transparent text-ink hover:bg-ink/5; }
+
+  /* Hairline surface used by every card. */
+  .panel { @apply rounded-2xl border border-ink/10 bg-surface; }
+
+  .field {
+    @apply w-full rounded-xl border border-ink/15 bg-surface text-base text-ink placeholder:text-ink3;
+    transition: border-color 160ms, box-shadow 160ms;
+  }
+  .field:hover:not(:disabled) { border-color: rgb(var(--ink) / 0.3); }
+  .field:focus-visible {
+    outline: none;
+    border-color: rgb(var(--ring));
+    box-shadow: 0 0 0 4px rgb(var(--accent) / 0.45);
+  }
+  .field:disabled { @apply bg-sunk text-ink3; }
+
+  /* Translucent chrome that content scrolls under. */
+  .glass {
+    background: rgb(var(--paper) / 0.78);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .glass { background: rgb(var(--paper)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+}
+
+@layer utilities {
+  .tnum { font-variant-numeric: tabular-nums; }
+}
