@@ -63,7 +63,7 @@ export function ChatPanel({
   }, []);
 
   const limitReached = turnsRemaining <= 0;
-  const showStarters = messages.length <= 1 && !limitReached;
+  const showStarters = !limitReached;
   const low = turnsRemaining <= 3;
 
   const handleSubmit = (e: FormEvent) => {

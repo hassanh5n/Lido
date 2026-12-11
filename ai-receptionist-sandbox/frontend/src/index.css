@@ -8,8 +8,9 @@
 
 /* Warm paper neutrals, ink text, one clay accent. Channels are space-separated
    RGB so Tailwind opacity modifiers keep working. */
-:root {
-  color-scheme: light dark;
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
   --paper: 245 240 230;
   --surface: 251 248 241;
   --sunk: 234 227 210;
@@ -24,8 +25,25 @@
   --err: 160 48 40;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: 15 28 22;
+  --surface: 23 41 32;
+  --sunk: 11 21 16;
+  --ink: 245 240 230;
+  --ink2: 205 200 182;
+  --ink3: 152 164 134;
+  --accent: 200 180 138;
+  --on-accent: 30 59 47;
+  --ring: 200 180 138;
+  --ok: 150 196 140;
+  --warn: 226 172 90;
+  --err: 240 138 124;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --paper: 15 28 22;
     --surface: 23 41 32;
     --sunk: 11 21 16;

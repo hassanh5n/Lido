@@ -3,6 +3,7 @@ import { ArrowRight, Check, Globe, Loader2 } from "lucide-react";
 import { SAMPLE_PRESETS } from "../config";
 import { Brand } from "./Brand";
 import { FrontDeskPreview } from "./FrontDeskPreview";
+import { ThemeToggle } from "./ThemeToggle";
 
 const LOADING_STAGES = [
   "Fetching homepage and service pages",
@@ -71,7 +72,7 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
       <header className="glass sticky top-0 z-20 border-b border-ink/10 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
           <Brand />
-          <span className="hidden font-mono text-xs text-ink3 sm:block">FastAPI · n8n</span>
+          <ThemeToggle />
         </div>
       </header>
 

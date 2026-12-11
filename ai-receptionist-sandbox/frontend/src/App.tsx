@@ -8,6 +8,7 @@ import { ChatPanel } from "./components/ChatPanel";
 import { CtaBanner } from "./components/CtaBanner";
 import { EventLog } from "./components/EventLog";
 import { ProfileCard } from "./components/ProfileCard";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { UrlEntry } from "./components/UrlEntry";
 import type { ChatMessage, EventLogItem, IngestResponse } from "./types";
 
@@ -157,10 +158,11 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-4">
+          <div className="flex shrink-0 items-center gap-3">
             <span className="hidden font-mono text-xs text-ink3 tnum md:block">
               {session.pages_scraped} page{session.pages_scraped === 1 ? "" : "s"} read in {session.scrape_ms.toLocaleString("en-GB")} ms
             </span>
+            <ThemeToggle />
             <button type="button" onClick={handleReset} className="btn btn-ghost">
               <RotateCcw className="h-3.5 w-3.5" aria-hidden />
               <span className="hidden sm:inline">Try another URL</span>
