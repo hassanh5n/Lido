@@ -13,7 +13,7 @@ export function FrontDeskPreview() {
         <div className="flex items-center gap-2 pb-1 text-sm">
           <span className="h-2.5 w-2.5 rounded-full bg-sage ring-4 ring-sage/25" aria-hidden />
           <span className="font-medium">Bright Smile Dental</span>
-          <span className="text-ink3">· Receptionist</span>
+          <span className="text-ink3">· 24/7 Booking Desk</span>
         </div>
         <Bubble role="user">Do you do check-ups on Saturdays?</Bubble>
         <Bubble role="assistant">

@@ -79,12 +79,15 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
       <main id="start" className="flex-1">
         <section className="mx-auto grid min-h-[calc(100dvh-4rem)] max-w-6xl items-center gap-12 px-5 py-12 sm:px-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16 lg:py-16">
           <div className="animate-rise">
+            <p className="mb-3 font-mono text-xs uppercase tracking-[0.14em] text-ink3">
+              Lido
+            </p>
             <h1 className="font-display text-[clamp(2.5rem,5.4vw,3.75rem)] font-medium leading-[1.02] tracking-[-0.03em]">
-              An AI receptionist that already knows your business
+              Answered in seconds. Booked on the spot
             </h1>
             <p className="mt-5 max-w-[34rem] text-lg leading-relaxed text-ink2">
-              Paste your clinic, salon or studio URL. In about eight seconds you can chat with a
-              booking agent wired to a live n8n calendar workflow.
+              Paste any business URL below to test a live 24/7 booking concierge trained on its real
+              services, prices, and hours—in 10 seconds.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-8 max-w-[34rem]" noValidate>
@@ -108,7 +111,7 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
                     spellCheck={false}
                     value={url}
                     onChange={(e) => onUrlChange(e.target.value)}
-                    placeholder="yourclinic.co.uk"
+                    placeholder="Enter your website (or a client's site) — e.g., https://lumina-aesthetics.co.uk"
                     disabled={isLoading}
                     className="w-full min-w-0 bg-transparent py-3 pl-10 pr-3 text-base text-ink outline-none placeholder:text-ink3 focus-visible:outline-none disabled:text-ink3"
                   />
@@ -121,16 +124,19 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
                   {isLoading ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                      Building…
+                      Launching…
                     </>
                   ) : (
                     <>
-                      Build my demo
+                      Launch Live Desk
                       <ArrowRight className="h-4 w-4" aria-hidden />
                     </>
                   )}
                 </button>
               </div>
+              <p className="mt-2.5 text-xs text-ink3">
+                No signup required · Connects to Web Chat, WhatsApp &amp; Google Calendar
+              </p>
 
               <div className="mt-5 min-h-[7.5rem]" aria-live="polite">
                 {error && !isLoading && (

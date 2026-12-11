@@ -91,9 +91,9 @@ export function ChatPanel({
           <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sage ring-4 ring-sage/25" aria-hidden />
           <div className="min-w-0">
             <h2 className="truncate font-display text-lg font-medium leading-tight tracking-[-0.01em]">
-              Receptionist
+              {profile.business_name} · 24/7 Booking Desk
             </h2>
-            <p className="truncate text-xs text-ink3">{profile.business_name}</p>
+            <p className="truncate text-xs text-ink3">Lido</p>
           </div>
         </div>
 

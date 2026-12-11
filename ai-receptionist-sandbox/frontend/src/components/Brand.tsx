@@ -8,7 +8,7 @@ export function Brand({ iconOnly = false }: { iconOnly?: boolean }) {
       </span>
       {!iconOnly && (
         <span className="truncate font-display text-lg font-medium tracking-[-0.01em]">
-          AI Receptionist Sandbox
+          Lido
         </span>
       )}
     </span>
