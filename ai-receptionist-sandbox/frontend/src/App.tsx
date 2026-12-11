@@ -12,7 +12,27 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { UrlEntry } from "./components/UrlEntry";
 import type { ChatMessage, EventLogItem, IngestResponse } from "./types";
 
+const RATE_LIMIT_KEY = "lido_ingest_cooldown_until";
+const RATE_LIMIT_WINDOW_KEY = "lido_ingest_cooldown_window";
+
+function readStoredCooldown(): { until: number | null; windowSec: number } {
+  try {
+    const rawUntil = Number(localStorage.getItem(RATE_LIMIT_KEY) || "0");
+    const rawWin = Number(localStorage.getItem(RATE_LIMIT_WINDOW_KEY) || "3600");
+    if (Number.isFinite(rawUntil) && rawUntil > Date.now()) {
+      return {
+        until: rawUntil,
+        windowSec: Number.isFinite(rawWin) && rawWin > 0 ? rawWin : 3600,
+      };
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return { until: null, windowSec: 3600 };
+}
+
 export default function App() {
+  const initialCooldown = readStoredCooldown();
   const [urlInput, setUrlInput] = useState("");
   const [session, setSession] = useState<IngestResponse | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -22,9 +42,26 @@ export default function App() {
   const [isSending, setIsSending] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(
+    initialCooldown.until,
+  );
+  const [rateLimitWindowSeconds, setRateLimitWindowSeconds] = useState(
+    initialCooldown.windowSec,
+  );
 
   const autoIngestedRef = useRef(false);
   const seenEventIds = useRef(new Set<string>());
+
+  const clearRateLimit = useCallback(() => {
+    setRateLimitUntil(null);
+    setIngestError(null);
+    try {
+      localStorage.removeItem(RATE_LIMIT_KEY);
+      localStorage.removeItem(RATE_LIMIT_WINDOW_KEY);
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
 
   const handleIngest = useCallback(async (targetUrl: string) => {
     setIngestError(null);
@@ -33,6 +70,7 @@ export default function App() {
 
     try {
       const data = await ingestUrl(targetUrl);
+      clearRateLimit();
       seenEventIds.current.clear();
       setSession(data);
       setEvents([]);
@@ -45,13 +83,26 @@ export default function App() {
         },
       ]);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        const waitSec = err.retryAfterSeconds ?? 3600;
+        const winSec = err.windowSeconds ?? Math.max(waitSec, 3600);
+        const until = Date.now() + waitSec * 1000;
+        setRateLimitUntil(until);
+        setRateLimitWindowSeconds(winSec);
+        try {
+          localStorage.setItem(RATE_LIMIT_KEY, String(until));
+          localStorage.setItem(RATE_LIMIT_WINDOW_KEY, String(winSec));
+        } catch {
+          // Ignore storage access errors.
+        }
+      }
       setIngestError(
         err instanceof Error ? err.message : "Failed to ingest website.",
       );
     } finally {
       setIsIngesting(false);
     }
-  }, []);
+  }, [clearRateLimit]);
 
   useEffect(() => {
     if (autoIngestedRef.current) return;
@@ -143,6 +194,9 @@ export default function App() {
         onSubmit={(target) => void handleIngest(target)}
         isLoading={isIngesting}
         error={ingestError}
+        rateLimitUntil={rateLimitUntil}
+        rateLimitWindowSeconds={rateLimitWindowSeconds}
+        onRateLimitExpired={clearRateLimit}
       />
     );
   }

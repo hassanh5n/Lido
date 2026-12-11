@@ -49,7 +49,7 @@
         "start": "={{ $json.start_iso }}",
         "end": "={{ $json.end_iso }}",
         "additionalFields": {
-          "summary": "=[DEMO] {{$json.business_name}} — {{$json.service_name}}",
+          "summary": "=[DEMO] {{$json.business_name}} - {{$json.service_name}}",
           "description": "=Booked via AI Receptionist Sandbox for {{$json.customer_name}} (Booking ID: {{$json.booking_id}})"
         }
       },

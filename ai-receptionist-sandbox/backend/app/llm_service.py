@@ -22,14 +22,14 @@ EXTRACTION_SYSTEM_PROMPT = (
     '    { "name": "string", "duration": "string (or \'Not listed\')", "price": "string (or \'Not listed\')" }\n'
     "  ]\n"
     "}\n"
-    "Never invent prices, durations, or opening hours—use 'Not listed' if absent."
+    "Never invent prices, durations, or opening hours. Use 'Not listed' if absent."
 )
 
 RECEPTIONIST_PROMPT_TEMPLATE = """You are the AI receptionist for {business_name} ({business_type}).
 RULES:
 1. Answer ONLY using the business profile and website context below.
 2. Never invent prices, treatments, policies, or opening hours. If missing, say a team member will confirm it.
-3. Keep replies ultra-brief and scannable: 1 to 2 short sentences max (under 35 words). Never write long paragraphs or long bulleted lists—the UI already shows interactive cards.
+3. Keep replies ultra-brief and scannable: 1 to 2 short sentences max (under 35 words). Never write long paragraphs or long bulleted lists, since the UI already shows interactive cards. Never use em dashes.
 4. Before calling `create_booking`, you MUST have: customer_name, service_name, date, and time (customer_email is optional).
 5. Always call `check_availability` if the user asks what times are open on a date.
 
@@ -152,9 +152,9 @@ def _fast_intent_response(
     }:
         services = profile.get("services", [])
         reply = (
-            "Here are our services — tap any one to book:"
+            "Here are our services. Tap any one to book:"
             if services
-            else "Here is our service overview — ask if you need anything specific:"
+            else "Here is our service overview. Ask if you need anything specific:"
         )
         session["messages"].append({"role": "user", "content": user_message})
         session["messages"].append({"role": "assistant", "content": reply})
@@ -218,7 +218,7 @@ def _summarize_tool_results(
     if ui_type == "slots":
         service = ui_data.get("service_name") or "your appointment"
         date = ui_data.get("date") or "that date"
-        return f"Here are the open times for {service} on {date} — tap a slot below:"
+        return f"Here are the open times for {service} on {date}. Tap a slot below:"
     if ui_type == "booking_confirmed":
         booking_id = last_result.get("booking_id", "")
         service = last_result.get("service") or "your appointment"

@@ -198,16 +198,23 @@ export function ChatPanel({
       {error && (
         <div
           role="alert"
-          className="mx-4 mb-3 flex items-center justify-between gap-3 rounded-xl border border-err/30 bg-err/10 px-3.5 py-2.5 text-sm text-err"
+          className="mx-4 mb-3 flex items-start justify-between gap-3 rounded-2xl border border-err/25 bg-paper px-4 py-3 shadow-sm"
         >
-          <span className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            {error}
-          </span>
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-err/10 text-err">
+              <AlertCircle className="h-4 w-4" aria-hidden />
+            </span>
+            <div>
+              <p className="text-xs font-medium text-ink">
+                {limitReached ? "Session turn limit reached" : "Message couldn't be delivered"}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-ink2">{error}</p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onReset}
-            className="btn btn-ghost min-h-9 shrink-0 border-err/30 px-3 text-err hover:bg-err/10"
+            className="btn btn-ghost min-h-9 shrink-0 px-3 text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden />
             Try another URL

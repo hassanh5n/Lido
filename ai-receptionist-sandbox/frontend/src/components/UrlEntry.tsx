@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, Check, Globe, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, Clock, Globe, Loader2 } from "lucide-react";
 import { SAMPLE_PRESETS } from "../config";
 import { Brand } from "./Brand";
 import { FrontDeskPreview } from "./FrontDeskPreview";
@@ -32,10 +32,50 @@ interface UrlEntryProps {
   onSubmit: (url: string) => void;
   isLoading: boolean;
   error: string | null;
+  rateLimitUntil: number | null;
+  rateLimitWindowSeconds: number;
+  onRateLimitExpired: () => void;
 }
 
-export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEntryProps) {
+function formatCountdown(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function UrlEntry({
+  url,
+  onUrlChange,
+  onSubmit,
+  isLoading,
+  error,
+  rateLimitUntil,
+  rateLimitWindowSeconds,
+  onRateLimitExpired,
+}: UrlEntryProps) {
   const [stage, setStage] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    rateLimitUntil ? Math.max(0, Math.ceil((rateLimitUntil - Date.now()) / 1000)) : 0,
+  );
+
+  useEffect(() => {
+    if (!rateLimitUntil) {
+      setSecondsLeft(0);
+      return;
+    }
+
+    const sync = () => {
+      const remaining = Math.max(0, Math.ceil((rateLimitUntil - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        onRateLimitExpired();
+      }
+    };
+
+    sync();
+    const id = window.setInterval(sync, 1000);
+    return () => window.clearInterval(id);
+  }, [rateLimitUntil, onRateLimitExpired]);
 
   // Advance through the stages once and rest on the last one, rather than looping.
   useEffect(() => {
@@ -50,9 +90,15 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
     return () => window.clearInterval(id);
   }, [isLoading]);
 
+  const isCoolingDown = secondsLeft > 0;
+  const cooldownPct =
+    rateLimitWindowSeconds > 0
+      ? Math.min(100, Math.max(0, (secondsLeft / rateLimitWindowSeconds) * 100))
+      : 0;
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (isLoading) return;
+    if (isLoading || isCoolingDown) return;
     if (!url.trim()) {
       document.getElementById("site-url")?.focus();
       return;
@@ -87,7 +133,7 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
             </h1>
             <p className="mt-5 max-w-[34rem] text-lg leading-relaxed text-ink2">
               Paste any business URL below to test a live 24/7 booking concierge trained on its real
-              services, prices, and hours—in 10 seconds.
+              services, prices, and hours, in 10 seconds.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-8 max-w-[34rem]" noValidate>
@@ -112,19 +158,24 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
                     value={url}
                     onChange={(e) => onUrlChange(e.target.value)}
                     placeholder="Enter your website URL"
-                    disabled={isLoading}
+                    disabled={isLoading || isCoolingDown}
                     className="w-full min-w-0 bg-transparent py-3 pl-10 pr-3 text-base text-ink outline-none placeholder:text-ink3 focus-visible:outline-none disabled:text-ink3"
                   />
                 </div>
                 <button
                   type="submit"
-                  disabled={isLoading}
+                  disabled={isLoading || isCoolingDown}
                   className="btn btn-ink min-h-12 px-5 text-base"
                 >
                   {isLoading ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
                       Launching…
+                    </>
+                  ) : isCoolingDown ? (
+                    <>
+                      <Clock className="h-4 w-4" aria-hidden />
+                      <span className="tnum">Wait {formatCountdown(secondsLeft)}</span>
                     </>
                   ) : (
                     <>
@@ -139,13 +190,60 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
               </p>
 
               <div className="mt-5 min-h-[7.5rem]" aria-live="polite">
-                {error && !isLoading && (
-                  <p
-                    role="alert"
-                    className="mb-4 rounded-xl border border-err/30 bg-err/10 px-4 py-3 text-sm text-err"
+                {isCoolingDown && !isLoading && (
+                  <div
+                    role="status"
+                    className="mb-4 rounded-2xl border border-warn/35 bg-surface p-4 shadow-sm"
                   >
-                    {error}
-                  </p>
+                    <div className="flex items-start gap-3">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-warn/15 text-warn">
+                        <Clock className="h-4 w-4" aria-hidden />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="text-sm font-medium text-ink">
+                            Hourly demo limit reached
+                          </p>
+                          <span className="font-mono text-xs font-medium text-warn tnum">
+                            {formatCountdown(secondsLeft)} left
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-ink2">
+                          {error || "You can launch up to 3 live site demos per hour. Your next slot unlocks automatically when the bar finishes."}
+                        </p>
+                        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-sunk">
+                          <div
+                            className="h-full rounded-full bg-warn transition-[width] duration-1000 ease-linear"
+                            style={{ width: `${cooldownPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {error && !isCoolingDown && !isLoading && (
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-2xl border border-err/25 bg-surface p-4 shadow-sm"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-err/10 text-err">
+                        <AlertCircle className="h-4 w-4" aria-hidden />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-ink">
+                          We couldn&apos;t load that website
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-ink2">
+                          {error}
+                        </p>
+                        <p className="mt-1.5 text-[11px] text-ink3">
+                          Make sure the address is a public website, or test with one of the sample sites below.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 )}
 
                 {isLoading ? (
@@ -184,6 +282,7 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
                         <button
                           key={preset.url}
                           type="button"
+                          disabled={isCoolingDown}
                           onClick={() => {
                             onUrlChange(preset.url);
                             onSubmit(preset.url);

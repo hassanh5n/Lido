@@ -4,7 +4,8 @@ import uuid
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from fastapi.responses import JSONResponse
+from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
@@ -23,18 +24,51 @@ from app.session_store import session_store
 
 MAX_CHAT_TURNS = 15
 SESSION_TTL_SECONDS = 7200
+INGEST_WINDOW_SECONDS = 3600
 
-limiter = Limiter(key_func=get_remote_address, storage_uri=settings.redis_url)
+limiter = Limiter(
+    key_func=get_remote_address,
+    storage_uri=settings.redis_url,
+)
 
-app = FastAPI(title="AI Receptionist Sandbox API")
+
+async def rate_limit_exceeded_handler(
+    request: Request, exc: RateLimitExceeded
+) -> JSONResponse:
+    """Return a friendly 429 payload with remaining cooldown seconds."""
+    retry_after = INGEST_WINDOW_SECONDS
+    view_rate_limit = getattr(request.state, "view_rate_limit", None)
+    if view_rate_limit is not None:
+        limit_item, args = view_rate_limit
+        try:
+            reset_ts, _ = request.app.state.limiter.limiter.get_window_stats(
+                limit_item, *args
+            )
+            retry_after = max(1, int(reset_ts - time.time()))
+        except Exception:
+            retry_after = INGEST_WINDOW_SECONDS
+
+    return JSONResponse(
+        {
+            "detail": "You have reached the hourly limit of 3 live site demos.",
+            "retry_after_seconds": retry_after,
+            "window_seconds": INGEST_WINDOW_SECONDS,
+        },
+        status_code=429,
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+app = FastAPI(title="Lido Sandbox API")
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After", "X-RateLimit-Reset"],
 )
 
 
