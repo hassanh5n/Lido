@@ -37,7 +37,7 @@ interface ChatPanelProps {
   isSending: boolean;
   error: string | null;
   onSendMessage: (text: string, action?: Record<string, unknown>) => void;
-  onOpenBooking: (serviceName?: string) => void;
+  onOpenBooking: (serviceNames?: string[]) => void;
   onReset: () => void;
 }
 
@@ -138,7 +138,7 @@ export function ChatPanel({
               {msg.uiType === "services" && (
                 <ServicePickerCard
                   services={uiServices}
-                  onSelectService={(serviceName) => onOpenBooking(serviceName)}
+                  onSelectServices={(serviceNames) => onOpenBooking(serviceNames)}
                 />
               )}
 
@@ -154,10 +154,12 @@ export function ChatPanel({
               {(msg.uiType === "booking_picker" || msg.uiType === "slots") && (
                 <BookingFlowCard
                   services={profile.services}
-                  initialService={
-                    typeof uiData.service_name === "string"
-                      ? uiData.service_name
-                      : undefined
+                  initialServices={
+                    Array.isArray(uiData.services)
+                      ? (uiData.services as string[])
+                      : typeof uiData.service_name === "string"
+                        ? [uiData.service_name]
+                        : undefined
                   }
                   initialDate={
                     typeof uiData.date === "string" ? uiData.date : undefined

@@ -22,24 +22,24 @@ export function CtaBanner() {
       <p className="mt-1.5 text-sm leading-relaxed text-cream/75">
         Flat-fee setup ($300 Web / $600 Web + WhatsApp) · Self-hosted · Live in 48 hours.
       </p>
-      <div className="mt-4 flex flex-wrap gap-2.5">
+      <div className="mt-4 flex flex-col gap-2.5">
         <a
           href={buildCtaHref("business")}
           target="_blank"
           rel="noopener noreferrer"
-          className="btn btn-accent flex-1 min-w-[11rem]"
+          className="btn btn-accent w-full justify-between whitespace-normal px-4 py-2.5 text-left"
         >
-          Deploy for My Business
-          <ArrowUpRight className="h-4 w-4" aria-hidden />
+          <span>Deploy for My Business</span>
+          <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden />
         </a>
         <a
           href={buildCtaHref("agency")}
           target="_blank"
           rel="noopener noreferrer"
-          className="btn border border-cream/25 bg-transparent text-cream hover:bg-cream/10 flex-1 min-w-[11rem]"
+          className="btn w-full justify-between whitespace-normal border border-cream/25 bg-transparent px-4 py-2.5 text-left text-cream hover:bg-cream/10"
         >
-          White-Label for Your Agency
-          <ArrowUpRight className="h-4 w-4" aria-hidden />
+          <span>White-Label for Your Agency</span>
+          <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden />
         </a>
       </div>
     </section>

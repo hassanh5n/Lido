@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from openai import APIError, AsyncOpenAI
+from openai import APIError, AsyncOpenAI, RateLimitError
 
 from app.config import settings
 from app.n8n_client import trigger_booking
@@ -22,7 +22,8 @@ EXTRACTION_SYSTEM_PROMPT = (
     '    { "name": "string", "duration": "string (or \'Not listed\')", "price": "string (or \'Not listed\')" }\n'
     "  ]\n"
     "}\n"
-    "Never invent prices, durations, or opening hours. Use 'Not listed' if absent."
+    "Extract EVERY distinct service, treatment, package, or menu item across ALL pages and tables (do NOT stop after the first section or truncate the list). "
+    "Deduplicate identical names, keep the clearest price or range, and never invent prices, durations, or opening hours. Use 'Not listed' if absent."
 )
 
 RECEPTIONIST_PROMPT_TEMPLATE = """You are the AI receptionist for {business_name} ({business_type}).
@@ -70,7 +71,10 @@ TOOLS = [
                 "type": "object",
                 "properties": {
                     "customer_name": {"type": "string"},
-                    "service_name": {"type": "string"},
+                    "service_name": {
+                        "type": "string",
+                        "description": "Service name, or multiple services joined with ' + ' (e.g. 'Haircut + Basic Facial').",
+                    },
                     "date": {"type": "string"},
                     "time": {"type": "string"},
                     "customer_email": {
@@ -89,6 +93,7 @@ def _get_client() -> AsyncOpenAI:
     return AsyncOpenAI(
         api_key=settings.llm_api_key or "not-configured",
         base_url=settings.llm_base_url,
+        max_retries=0,
     )
 
 
@@ -119,9 +124,10 @@ async def extract_profile(raw_context: str) -> BusinessProfile:
             model=settings.llm_model,
             response_format={"type": "json_object"},
             temperature=0.1,
+            max_tokens=1600,
             messages=[
                 {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
-                {"role": "user", "content": raw_context},
+                {"role": "user", "content": raw_context[:12000]},
             ],
             **_model_extra_kwargs(),
         )
@@ -237,13 +243,26 @@ async def run_chat_turn(
     profile = session.get("profile", {})
 
     if action and action.get("type") == "book":
-        args = {
+        raw_services = action.get("services")
+        services_list = (
+            [str(s).strip() for s in raw_services if str(s).strip()]
+            if isinstance(raw_services, list)
+            else []
+        )
+        combined_service = (
+            " + ".join(services_list)
+            if services_list
+            else str(action.get("service_name", "")).strip() or "Appointment"
+        )
+        args: dict = {
             "customer_name": str(action.get("customer_name", "")).strip() or "Guest",
-            "service_name": str(action.get("service_name", "")).strip() or "Appointment",
+            "service_name": combined_service,
             "date": str(action.get("date", "")).strip(),
             "time": str(action.get("time", "")).strip(),
             "customer_email": str(action.get("customer_email", "")).strip(),
         }
+        if len(services_list) > 1:
+            args["services"] = services_list
         result, status = await trigger_booking(
             session_id=session.get("session_id", ""),
             business_name=profile.get("business_name", "Business"),
@@ -292,7 +311,7 @@ async def run_chat_turn(
         business_name=profile.get("business_name", "Business"),
         business_type=profile.get("business_type", "Service Business"),
         profile_summary=profile_summary,
-        raw_context=session.get("context", "")[:14000],
+        raw_context=session.get("context", "")[:6000],
     )
 
     messages: list[dict] = [
@@ -316,6 +335,14 @@ async def run_chat_turn(
                 max_tokens=220,
                 **_model_extra_kwargs(),
             )
+        except RateLimitError as exc:
+            if step > 0 and ui_type is not None:
+                final_text = _summarize_tool_results(ui_type, ui_data, last_result)
+                break
+            raise HTTPException(
+                status_code=503,
+                detail="The AI model is briefly busy. Wait a few seconds and send your message again.",
+            ) from exc
         except APIError as exc:
             if step > 0 and ui_type is not None:
                 final_text = _summarize_tool_results(ui_type, ui_data, last_result)

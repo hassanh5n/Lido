@@ -161,17 +161,19 @@ export default function App() {
     }
   };
 
-  const handleOpenBooking = (serviceName?: string) => {
+  const handleOpenBooking = (serviceNames?: string[]) => {
+    const clean = (serviceNames ?? []).filter(Boolean);
     setMessages((prev) => [
       ...prev,
       {
         id: `picker-${Date.now()}`,
         role: "assistant",
-        content: serviceName
-          ? `Pick a date and time for ${serviceName}:`
-          : "Choose a service, date, and time below:",
+        content:
+          clean.length > 0
+            ? `Pick a date and time for ${clean.join(" + ")}:`
+            : "Choose one or more services, a date, and a time below:",
         uiType: "booking_picker",
-        uiData: serviceName ? { service_name: serviceName } : {},
+        uiData: clean.length > 0 ? { services: clean } : {},
       },
     ]);
   };
