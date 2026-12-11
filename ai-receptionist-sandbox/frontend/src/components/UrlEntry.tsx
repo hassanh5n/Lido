@@ -111,7 +111,7 @@ export function UrlEntry({ url, onUrlChange, onSubmit, isLoading, error }: UrlEn
                     spellCheck={false}
                     value={url}
                     onChange={(e) => onUrlChange(e.target.value)}
-                    placeholder="Enter your website (or a client's site) — e.g., https://lumina-aesthetics.co.uk"
+                    placeholder="Enter your website URL"
                     disabled={isLoading}
                     className="w-full min-w-0 bg-transparent py-3 pl-10 pr-3 text-base text-ink outline-none placeholder:text-ink3 focus-visible:outline-none disabled:text-ink3"
                   />
