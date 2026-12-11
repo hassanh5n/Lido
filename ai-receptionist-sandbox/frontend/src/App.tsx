@@ -31,8 +31,13 @@ function readStoredCooldown(): { until: number | null; windowSec: number } {
   return { until: null, windowSec: 3600 };
 }
 
+function pageFromPath(): "home" | "chat" {
+  return window.location.pathname.replace(/\/$/, "") === "/chat" ? "chat" : "home";
+}
+
 export default function App() {
   const initialCooldown = readStoredCooldown();
+  const [page, setPage] = useState<"home" | "chat">(pageFromPath);
   const [urlInput, setUrlInput] = useState("");
   const [session, setSession] = useState<IngestResponse | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -51,6 +56,18 @@ export default function App() {
 
   const autoIngestedRef = useRef(false);
   const seenEventIds = useRef(new Set<string>());
+
+  const navigate = useCallback((path: string) => {
+    if (window.location.pathname !== path) window.history.pushState({}, "", path);
+    setPage(pageFromPath());
+    window.scrollTo(0, 0);
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => setPage(pageFromPath());
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   const clearRateLimit = useCallback(() => {
     setRateLimitUntil(null);
@@ -109,6 +126,8 @@ export default function App() {
     const paramUrl = new URLSearchParams(window.location.search).get("url");
     if (paramUrl && paramUrl.trim()) {
       autoIngestedRef.current = true;
+      window.history.replaceState({}, "", `/chat${window.location.search}`);
+      setPage("chat");
       const trimmed = paramUrl.trim();
       setUrlInput(trimmed);
       void handleIngest(trimmed);
@@ -188,12 +207,16 @@ export default function App() {
     setIngestError(null);
   };
 
-  if (!session) {
+  if (page === "home" || !session) {
     return (
       <UrlEntry
         url={urlInput}
         onUrlChange={setUrlInput}
-        onSubmit={(target) => void handleIngest(target)}
+        onSubmit={(target) => {
+          navigate("/chat");
+          void handleIngest(target);
+        }}
+        onNavigate={navigate}
         isLoading={isIngesting}
         error={ingestError}
         rateLimitUntil={rateLimitUntil}
@@ -215,9 +238,7 @@ export default function App() {
       <header className="glass sticky top-0 z-20 border-b border-ink/10 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-16 max-w-[84rem] items-center justify-between gap-4 px-5 sm:px-8">
           <div className="flex min-w-0 items-center gap-4">
-            <span className="hidden sm:block">
-              <Brand iconOnly />
-            </span>
+            <Brand iconOnly onNavigate={navigate} />
             <div className="min-w-0">
               <h1 className="truncate font-display text-lg font-medium leading-tight tracking-[-0.01em]">
                 {session.profile.business_name}

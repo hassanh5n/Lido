@@ -30,6 +30,7 @@ interface UrlEntryProps {
   url: string;
   onUrlChange: (url: string) => void;
   onSubmit: (url: string) => void;
+  onNavigate: (path: string) => void;
   isLoading: boolean;
   error: string | null;
   rateLimitUntil: number | null;
@@ -47,6 +48,7 @@ export function UrlEntry({
   url,
   onUrlChange,
   onSubmit,
+  onNavigate,
   isLoading,
   error,
   rateLimitUntil,
@@ -117,7 +119,7 @@ export function UrlEntry({
 
       <header className="glass sticky top-0 z-20 border-b border-ink/10 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
-          <Brand />
+          <Brand onNavigate={onNavigate} />
           <ThemeToggle />
         </div>
       </header>
