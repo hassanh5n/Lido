@@ -65,9 +65,9 @@ app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=["https://lido-ai.vercel.app/"],
+    allow_methods=["POST", "GET"],
+    allow_headers=["Content-Type"],
     expose_headers=["Retry-After", "X-RateLimit-Reset"],
 )
 

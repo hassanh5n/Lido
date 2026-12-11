@@ -15,11 +15,11 @@ SIGNAL_KEYWORDS = (
     "price",
     "pricing",
     "menu",
+    "book",
     "hour",
+    "contact",
     "about",
     "faq",
-    "contact",
-    "book",
 )
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ReceptionistBot/1.0)"}
@@ -38,10 +38,10 @@ def _collect_subpage_urls(homepage_url: str, html: str) -> list[str]:
     base_parsed = urlparse(homepage_url)
     base_clean, _ = urldefrag(homepage_url)
     soup = BeautifulSoup(html, "html.parser")
-    candidates: list[str] = []
+    scored: list[tuple[int, int, str]] = []
     seen = {base_clean.rstrip("/")}
 
-    for tag in soup.find_all("a", href=True):
+    for idx, tag in enumerate(soup.find_all("a", href=True)):
         href = tag["href"].strip()
         if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
             continue
@@ -56,13 +56,15 @@ def _collect_subpage_urls(homepage_url: str, html: str) -> list[str]:
             continue
 
         haystack = f"{parsed.path} {tag.get_text(' ', strip=True)}".lower()
-        if any(keyword in haystack for keyword in SIGNAL_KEYWORDS):
+        match_ranks = [
+            rank for rank, kw in enumerate(SIGNAL_KEYWORDS) if kw in haystack
+        ]
+        if match_ranks:
             seen.add(normalized)
-            candidates.append(resolved)
-            if len(candidates) >= 4:
-                break
+            scored.append((min(match_ranks), idx, resolved))
 
-    return candidates
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [url for _, _, url in scored[:4]]
 
 
 async def _fetch_jina_fallback(url: str) -> str:
