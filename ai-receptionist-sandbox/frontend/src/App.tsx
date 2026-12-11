@@ -284,7 +284,7 @@ export default function App() {
           />
 
           <aside className="space-y-5">
-            <ProfileCard profile={session.profile} />
+            <ProfileCard profile={session.profile} warnings={session.warnings ?? []} />
             <EventLog events={events} />
             <CtaBanner />
           </aside>

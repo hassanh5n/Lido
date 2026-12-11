@@ -20,10 +20,10 @@ Rules:
 - business_type: short phrase, e.g. "Men's grooming salon".
 - location: every branch/address mentioned, separated by "; ". contact_info: phones (with branch names), email, booking link.
 - Use "Not listed" for missing business fields. Never invent data.
-- services: only services, treatments or packages written in the text below. Price TABLES were already parsed by code, so list only what is NOT in a table (packages written as paragraphs or lists, services described in prose).
+- services: extract every explicitly named bookable service, treatment or package, even when no price or duration is shown. Use "Not listed" for missing prices and durations. Price TABLES were already parsed by code, so list only what is NOT in a table (packages written as paragraphs or lists, services described in prose).
 - A package is ONE service: put what it contains in "includes". If both a total and a promotional price exist, use the promotional price as "price" and mention the regular price in "notes".
 - Retail products (shampoo, wax, perfume, kits, gift boxes, anything added to a cart) are NOT services.
-- Copy numbers exactly as written. Never convert, add up or estimate prices. Omit "duration" if absent.
+- Copy numbers exactly as written. Never convert, add up or estimate prices. Use "Not listed" for missing duration.
 - If the text has no such services, return "services": []."""
 
 
@@ -153,7 +153,15 @@ def _alnum(text: str) -> str:
 
 
 def _tokens(text: str) -> set[str]:
-    return set(_alnum(text).split())
+    tokens = set(_alnum(text).split())
+    normalized = set()
+    for token in tokens:
+        if len(token) > 4 and token.endswith("ies"):
+            token = token[:-3] + "y"
+        elif len(token) > 4 and token.endswith("s") and not token.endswith("ss"):
+            token = token[:-1]
+        normalized.add(token)
+    return normalized
 
 
 def _numbers(text: str) -> set[str]:
@@ -185,8 +193,9 @@ def merge_services(
         key = _alnum(svc.name)
         if not key or key in known or NOT_A_SERVICE.match(svc.name) or _is_product(key, products or set()):
             continue
-        name_tokens = {t for t in key.split() if len(t) > 2}
-        if name_tokens and not name_tokens <= src_tokens:  # name not found in the page: likely invented
+        name_tokens = _tokens(key)
+        generic = {"service", "treatment", "procedure", "therapy", "care"}
+        if name_tokens and not (name_tokens - generic) <= src_tokens:  # name not found in the page: likely invented
             dropped += 1
             continue
         if svc.price != "Not listed":
@@ -263,5 +272,8 @@ async def build_profile(scrape: ScrapeResult) -> tuple[BusinessProfile, list[str
     _fill_from_hints(profile, scrape)
 
     if not profile.services:
-        warnings.append("No services or prices were found. The site may load its price list with JavaScript or from another domain.")
+        if scrape.products:
+            warnings.append("This site appears to list retail products. Retail products are excluded from the appointment service list.")
+        else:
+            warnings.append("No services were extracted. The site may load its service list with JavaScript or host it on another domain.")
     return profile, warnings

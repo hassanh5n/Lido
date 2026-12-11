@@ -16,7 +16,13 @@ function Row({ icon: Icon, label, value }: { icon: typeof Clock; label: string; 
   );
 }
 
-export function ProfileCard({ profile }: { profile: BusinessProfile }) {
+export function ProfileCard({
+  profile,
+  warnings = [],
+}: {
+  profile: BusinessProfile;
+  warnings?: string[];
+}) {
   return (
     <section aria-label="What the receptionist learned" className="panel overflow-hidden">
       <div className="px-5 pb-1 pt-4">
@@ -28,6 +34,15 @@ export function ProfileCard({ profile }: { profile: BusinessProfile }) {
           <span className="shrink-0 text-sm text-ink2">{profile.business_type}</span>
         </div>
       </div>
+
+      {warnings.length > 0 && (
+        <div role="status" className="mx-4 mb-3 rounded-xl border border-warn/25 bg-warn/5 px-3 py-2.5">
+          <p className="text-xs font-medium text-ink">Scrape notes</p>
+          <ul className="mt-1 list-inside list-disc space-y-1 text-xs leading-relaxed text-ink2">
+            {warnings.map((warning, i) => <li key={`${i}-${warning}`}>{warning}</li>)}
+          </ul>
+        </div>
+      )}
 
       <dl className="divide-y divide-ink/10 px-5 pb-1">
         <Row icon={MapPin} label="Location" value={profile.location} />
@@ -42,7 +57,7 @@ export function ProfileCard({ profile }: { profile: BusinessProfile }) {
         </h3>
 
         {profile.services.length === 0 ? (
-          <p className="py-4 text-sm text-ink3">No structured services found on the scraped pages.</p>
+          <p className="py-4 text-sm text-ink3">No services were extracted from the available page content.</p>
         ) : (
           <ul className="-mx-1 mt-1 max-h-56 divide-y divide-ink/10 overflow-y-auto px-1">
             {profile.services.map((s, i) => (

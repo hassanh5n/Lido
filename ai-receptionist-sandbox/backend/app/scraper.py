@@ -2,22 +2,23 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass, field
+from xml.etree import ElementTree
 from urllib.parse import urldefrag, urljoin, urlparse
 
 import httpx
-import trafilatura
 from bs4 import BeautifulSoup
 from fastapi import HTTPException
 
 from app.config import settings
 from app.schemas import ServiceItem
 from app.security import assert_public_url
-from app.table_parser import detect_currency, parse_price_tables
+from app.table_parser import detect_currency, normalize_price, parse_price_tables
 
 MAX_SUBPAGES = 5
 PAGE_CHAR_CAP = 5000
 TOTAL_CHAR_CAP = 16000
 MAX_HTML_BYTES = 3_000_000
+MAX_SITEMAP_BYTES = 2_000_000
 
 HEADERS = {
     "User-Agent": (
@@ -30,7 +31,7 @@ HEADERS = {
 
 # (priority, pattern) matched against the URL path words + anchor text. Lower = fetched first.
 LINK_RULES = [
-    (0, re.compile(r"\b(services?|treatments?|pricing|prices?|price list|rates?|rate card|menu|packages?|offerings?)\b")),
+    (0, re.compile(r"\b(services?|treatments?|pricing|prices?|price list|fees?|tariffs?|rates?|rate card|menu|packages?|offerings?|procedures?)\b")),
     (1, re.compile(r"\b(book(ing)?|appointments?|reservations?)\b")),
     (2, re.compile(r"\b(contact|locations?|branch(es)?|hours|visit|find us)\b")),
     (3, re.compile(r"\b(about|faqs?)\b")),
@@ -42,7 +43,10 @@ BLOCKED_PATH = re.compile(
     r"/(products?|collections?|cart|account|checkout|search|blogs?|news|policies|login|register|wp-admin|tag)(/|$)", re.I
 )
 SKIP_EXT = (".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".pdf", ".zip", ".mp4", ".css", ".js", ".ico")
-CANDIDATE_PATHS = ("/services", "/pages/services", "/pricing", "/menu", "/price-list", "/treatments")
+CANDIDATE_PATHS = (
+    "/services", "/pages/services", "/pricing", "/prices", "/fees", "/tariff",
+    "/menu", "/price-list", "/treatments", "/packages",
+)
 BOOKING_TEXT = re.compile(r"\b(book|appointment|reserve|reservation)\b", re.I)
 
 PRICE_ANY_RE = re.compile(r"(?:PKR|Rs\.?|₨|USD|AED|\$|£|€)\s*\d|\d[\d,]{2,}\s*(?:PKR|Rs\.?|/-)", re.I)
@@ -51,7 +55,7 @@ HOURS_RE = re.compile(
     r".{0,60}?\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)"
 )
 NOISE_SELECTORS = [
-    "script", "style", "noscript", "svg", "iframe", "template",
+    "script", "style", "noscript", "svg", "iframe", "template", "nav", "[role='navigation']",
     "#cart", "[id*='cart-drawer']", "[class*='cart-drawer']", "[id*='mini-cart']", "[class*='mini-cart']",
     "[id*='cookie']", "[class*='cookie']",
 ]
@@ -110,6 +114,11 @@ async def _get_html(client: httpx.AsyncClient, url: str) -> httpx.Response | Non
 
 async def _fetch_jina(url: str) -> str:
     headers = dict(HEADERS)
+    headers.update({
+        "X-Engine": "browser",
+        "X-Return-Format": "markdown",
+        "X-With-Links-Summary": "true",
+    })
     if settings.jina_api_key:
         headers["Authorization"] = f"Bearer {settings.jina_api_key}"
     async with httpx.AsyncClient(
@@ -128,6 +137,11 @@ async def _fetch_jina(url: str) -> str:
 def _host(url: str) -> str:
     host = urlparse(url).netloc.lower()
     return host[4:] if host.startswith("www.") else host
+
+
+def _same_site(url: str, base_url: str) -> bool:
+    host, base_host = _host(url), _host(base_url)
+    return host == base_host or host.endswith("." + base_host) or base_host.endswith("." + host)
 
 
 def _extract_links(soup: BeautifulSoup, base_url: str) -> list[tuple[str, str]]:
@@ -149,7 +163,7 @@ def _rank_links(base_url: str, links: list[tuple[str, str]]) -> list[str]:
         parsed = urlparse(url)
         key = url.rstrip("/")
         if (
-            _host(url) != _host(base_url)
+            not _same_site(url, base_url)
             or key in seen
             or BLOCKED_PATH.search(parsed.path)
             or parsed.path.lower().endswith(SKIP_EXT)
@@ -164,6 +178,41 @@ def _rank_links(base_url: str, links: list[tuple[str, str]]) -> list[str]:
             scored.append((min(ranks), idx, url))
     scored.sort()
     return [u for _, _, u in scored[:MAX_SUBPAGES]]
+
+
+async def _sitemap_urls(client: httpx.AsyncClient, base_url: str) -> list[str]:
+    """Find service pages that are absent from menus or use less common URL paths."""
+    origin = f"{urlparse(base_url).scheme}://{urlparse(base_url).netloc}"
+
+    async def read_map(url: str) -> tuple[bool, list[str]]:
+        try:
+            response = await client.get(url)
+            if not response.is_success or len(response.content) > MAX_SITEMAP_BYTES:
+                return False, []
+            root = ElementTree.fromstring(response.content)
+        except (httpx.HTTPError, ElementTree.ParseError, ValueError):
+            return False, []
+        kind = root.tag.rsplit("}", 1)[-1].lower()
+        locations = [
+            child.text.strip()
+            for child in root.iter()
+            if child.tag.rsplit("}", 1)[-1].lower() == "loc" and child.text and child.text.strip()
+        ]
+        return kind == "sitemapindex", locations
+
+    roots = [urljoin(origin, path) for path in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
+    results = await asyncio.gather(*(read_map(url) for url in roots))
+    page_urls: list[str] = []
+    child_maps: list[str] = []
+    for is_index, locations in results:
+        (child_maps if is_index else page_urls).extend(locations)
+
+    if child_maps:
+        child_maps = [url for url in child_maps if _same_site(url, base_url)][:4]
+        children = await asyncio.gather(*(read_map(url) for url in child_maps))
+        page_urls.extend(url for _, locations in children for url in locations)
+
+    return list(dict.fromkeys(url for url in page_urls if _same_site(url, base_url)))[:500]
 
 
 PRODUCT_PATH = re.compile(r"/products?/", re.I)
@@ -256,6 +305,84 @@ def _extract_hints(soup: BeautifulSoup) -> dict[str, list[str]]:
     return {k: list(dict.fromkeys(v)) for k, v in hints.items() if v}
 
 
+def _json_nodes(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _json_nodes(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _json_nodes(child)
+
+
+def _schema_types(node: dict) -> set[str]:
+    value = node.get("@type", [])
+    values = value if isinstance(value, list) else [value]
+    return {str(item).rsplit("/", 1)[-1].lower() for item in values if item}
+
+
+def _schema_price(value, fallback_currency: str) -> str:
+    offers = value if isinstance(value, list) else [value]
+    for offer in offers:
+        if not isinstance(offer, dict):
+            continue
+        spec = offer.get("priceSpecification") or {}
+        if isinstance(spec, list):
+            spec = next((item for item in spec if isinstance(item, dict)), {})
+        if not isinstance(spec, dict):
+            spec = {}
+        raw = offer.get("price")
+        if raw is None or raw == "":
+            raw = spec.get("price")
+        if raw is None or raw == "":
+            low = spec.get("minPrice") or offer.get("lowPrice")
+            high = spec.get("maxPrice") or offer.get("highPrice")
+            raw = f"{low} - {high}" if low and high else low or high
+        if raw is not None:
+            currency = str(offer.get("priceCurrency") or spec.get("priceCurrency") or fallback_currency)
+            return normalize_price(str(raw), currency)
+    return "Not listed"
+
+
+def _extract_schema_services(soup: BeautifulSoup, currency: str = "") -> list[ServiceItem]:
+    """Read explicitly marked services and their offers before removing JSON-LD scripts."""
+    services: list[ServiceItem] = []
+    seen: set[str] = set()
+    service_types = {"service", "medicalprocedure"}
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for node in _json_nodes(data):
+            types = _schema_types(node)
+            if "offer" in types:
+                item, offer = node.get("itemOffered"), node
+                if not isinstance(item, dict) or not (_schema_types(item) & service_types):
+                    continue
+            elif types & service_types:
+                item, offer = node, node.get("offers") or {}
+            else:
+                continue
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            price = _schema_price(offer, currency)
+            key = name.strip().casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            category = item.get("serviceType") or item.get("category") or ""
+            description = item.get("description") or ""
+            services.append(ServiceItem(
+                name=name.strip(),
+                category=category if isinstance(category, str) else "",
+                price=price,
+                notes=description.strip()[:500] if isinstance(description, str) else "",
+            ))
+    return services
+
+
 def _strip_noise(soup: BeautifulSoup) -> None:
     for selector in NOISE_SELECTORS:
         for el in soup.select(selector):
@@ -268,15 +395,9 @@ def _plain_text(soup: BeautifulSoup) -> str:
 
 
 def _prose(soup: BeautifulSoup) -> str:
-    html = str(soup)
-    extracted = (
-        trafilatura.extract(
-            html, include_tables=False, include_comments=False, include_links=False, favor_recall=True
-        )
-        or ""
-    ).strip()
-    # trafilatura is built for articles; on landing pages it can discard nearly everything.
-    return extracted if len(extracted) >= 300 else _plain_text(soup)
+    # Local-business menus are short cards, not article prose. Keep visible DOM text so
+    # article-focused extraction does not discard service cards from otherwise long pages.
+    return _plain_text(soup)
 
 
 def process_page(html: str, url: str, fallback_currency: str = "") -> PageData:
@@ -284,8 +405,10 @@ def process_page(html: str, url: str, fallback_currency: str = "") -> PageData:
     links = _extract_links(soup, url)
     currency = detect_currency(soup.get_text(" ")) or fallback_currency
     hints = _extract_hints(soup)
+    structured_services = _extract_schema_services(soup, currency)
     _strip_noise(soup)
     services = parse_price_tables(soup, currency).services
+    services.extend(structured_services)
     return PageData(
         url=url, prose=_prose(soup), services=services, hints=hints, links=links,
         currency=currency, products=_product_names(links),
@@ -336,7 +459,10 @@ async def scrape_website(url: str) -> ScrapeResult:
             warnings.append("The homepage could not be fetched directly; used a fallback renderer.")
 
         base = str(home_resp.url) if home_resp is not None and home_resp.is_success else safe_url
-        sub_urls = _rank_links(base, home.links) if home else []
+        sitemap_urls = await _sitemap_urls(client, base)
+        candidates = list(home.links if home else [])
+        candidates.extend((url, "") for url in sitemap_urls)
+        sub_urls = _rank_links(base, candidates)
         has_services_page = any(
             LINK_RULES[0][1].search(re.sub(r"[-_/.]+", " ", urlparse(u).path.lower())) for u in sub_urls
         )
@@ -367,7 +493,10 @@ async def scrape_website(url: str) -> ScrapeResult:
     thin = len(all_prose) < 500 and not services
     no_prices = not services and not PRICE_ANY_RE.search(all_prose)
     if thin or no_prices:
-        targets = [safe_url] + [u for u in sub_urls if LINK_RULES[0][1].search(re.sub(r"[-_/.]+", " ", urlparse(u).path.lower()))][:1]
+        targets = [safe_url] + [
+            u for u in sub_urls
+            if LINK_RULES[0][1].search(re.sub(r"[-_/.]+", " ", urlparse(u).path.lower()))
+        ][:2]
         rendered = await asyncio.gather(*(_fetch_jina(t) for t in targets))
         extra = [(t, r[:8000]) for t, r in zip(targets, rendered) if r and (thin or PRICE_ANY_RE.search(r))]
         if extra:

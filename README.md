@@ -6,7 +6,7 @@ Built as a sales demo for clinics, salons and studios.
 
 ## How it works
 
-1. **Ingest.** The backend fetches the homepage and service pages directly, extracts clean text with trafilatura (falling back to Jina Reader when a page won't parse), and asks the LLM for a structured profile: name, type, location, hours, contact and services with price and duration.
+1. **Ingest.** The backend fetches the homepage, relevant linked pages and sitemap pages, preserves visible page text and structured price/service data, then asks the LLM for a grounded profile: name, type, location, hours, contact and services with price and duration. Jina Reader's browser engine is used as a fallback for pages that do not expose readable content in their HTML.
 2. **Chat.** The receptionist answers from that profile. It has two tools, `check_availability` and `create_booking`.
 3. **Book.** `create_booking` posts to an n8n webhook, which generates a booking ID and creates a Google Calendar event. The result returns to the chat as a booking slip, and the raw call shows in the webhook log.
 
@@ -17,7 +17,7 @@ Sessions are capped at 15 chat turns, and `/api/ingest` is rate limited to 3 req
 | Layer | Tech |
 | --- | --- |
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS 3, lucide-react |
-| Backend | FastAPI, httpx, trafilatura, BeautifulSoup, slowapi |
+| Backend | FastAPI, httpx, BeautifulSoup, slowapi |
 | LLM | Any OpenAI-compatible API (Groq `openai/gpt-oss-20b` by default) |
 | State | Redis (in-memory fallback for local dev) |
 | Automation | n8n (webhook, then Google Calendar) |
