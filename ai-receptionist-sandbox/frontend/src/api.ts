@@ -48,11 +48,16 @@ export async function ingestUrl(url: string): Promise<IngestResponse> {
 export async function sendChat(
   sessionId: string,
   message: string,
+  action?: Record<string, unknown>,
 ): Promise<ChatResponse> {
   const res = await fetch(`${API_BASE}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session_id: sessionId, message }),
+    body: JSON.stringify({
+      session_id: sessionId,
+      message,
+      ...(action ? { action } : {}),
+    }),
   });
 
   if (!res.ok) {

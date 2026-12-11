@@ -7,6 +7,7 @@ export interface SlipData {
   customer: string;
   id: string;
   synced: boolean;
+  fallback?: boolean;
 }
 
 type Bag = Record<string, unknown> | undefined;
@@ -26,9 +27,10 @@ function prettyDate(date: string) {
     : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 }
 
-/** Turns a successful booking tool call into slip data; null for anything else. */
+/** Turns a booking tool call into slip data; null for non-booking events. */
 export function slipFromEvent(evt: EventLogItem): SlipData | null {
-  if (evt.status !== "success") return null;
+  if (evt.tool !== "create_booking") return null;
+  if (evt.status !== "success" && evt.status !== "fallback") return null;
   const service = pick(evt.request, "service_name", "service");
   const date = pick(evt.request, "date");
   if (!service && !date) return null;
@@ -39,6 +41,7 @@ export function slipFromEvent(evt: EventLogItem): SlipData | null {
     customer: pick(evt.request, "customer_name", "name") || "Guest",
     id: pick(evt.response, "booking_id") || evt.id,
     synced: evt.response?.calendar_synced === true,
+    fallback: evt.status === "fallback",
   };
 }
 
@@ -75,7 +78,13 @@ export function BookingSlip({ slip }: { slip: SlipData }) {
       {/* The tear line is the product's one signature detail. */}
       <div className="flex items-center justify-between gap-3 border-t border-dashed border-forest/40 bg-sand px-4 py-2.5 font-mono text-xs text-forest">
         <span className="tnum">{slip.id}</span>
-        <span>{slip.synced ? "Added to calendar" : "Sent to n8n"}</span>
+        <span>
+          {slip.synced
+            ? "Added to calendar"
+            : slip.fallback
+              ? "Demo confirmed"
+              : "Sent to n8n"}
+        </span>
       </div>
     </article>
   );

@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, RotateCcw } from "lucide-react";
 import { MAX_TURNS } from "../config";
-import type { ChatMessage, EventLogItem } from "../types";
+import type { BusinessProfile, ChatMessage, EventLogItem, ServiceItem } from "../types";
 import { BookingSlip, slipFromEvent } from "./BookingSlip";
+import {
+  BookingFlowCard,
+  HoursLocationCard,
+  ServicePickerCard,
+} from "./InteractiveCards";
 
 const STARTER_CHIPS = [
   "What services and prices do you offer?",
@@ -25,24 +30,26 @@ export function Bubble({ role, children }: { role: "user" | "assistant"; childre
 }
 
 interface ChatPanelProps {
-  businessName: string;
+  profile: BusinessProfile;
   messages: ChatMessage[];
   events: EventLogItem[];
   turnsRemaining: number;
   isSending: boolean;
   error: string | null;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, action?: Record<string, unknown>) => void;
+  onOpenBooking: (serviceName?: string) => void;
   onReset: () => void;
 }
 
 export function ChatPanel({
-  businessName,
+  profile,
   messages,
   events,
   turnsRemaining,
   isSending,
   error,
   onSendMessage,
+  onOpenBooking,
   onReset,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
@@ -86,7 +93,7 @@ export function ChatPanel({
             <h2 className="truncate font-display text-lg font-medium leading-tight tracking-[-0.01em]">
               Receptionist
             </h2>
-            <p className="truncate text-xs text-ink3">{businessName}</p>
+            <p className="truncate text-xs text-ink3">{profile.business_name}</p>
           </div>
         </div>
 
@@ -116,9 +123,56 @@ export function ChatPanel({
           const slip = msg.bookingEventId
             ? slipFromEvent(events.find((e) => e.id === msg.bookingEventId) ?? ({} as EventLogItem))
             : null;
+          const uiData = msg.uiData ?? {};
+          const uiServices = Array.isArray(uiData.services)
+            ? (uiData.services as ServiceItem[])
+            : profile.services;
+          const uiSlots = Array.isArray(uiData.slots)
+            ? (uiData.slots as string[])
+            : undefined;
+
           return (
             <div key={msg.id} className="animate-rise space-y-3">
               <Bubble role={msg.role}>{msg.content}</Bubble>
+
+              {msg.uiType === "services" && (
+                <ServicePickerCard
+                  services={uiServices}
+                  onSelectService={(serviceName) => onOpenBooking(serviceName)}
+                />
+              )}
+
+              {msg.uiType === "hours" && (
+                <HoursLocationCard
+                  openingHours={String(uiData.opening_hours ?? profile.opening_hours)}
+                  location={String(uiData.location ?? profile.location)}
+                  contactInfo={String(uiData.contact_info ?? profile.contact_info)}
+                  onBookVisit={() => onOpenBooking()}
+                />
+              )}
+
+              {(msg.uiType === "booking_picker" || msg.uiType === "slots") && (
+                <BookingFlowCard
+                  services={profile.services}
+                  initialService={
+                    typeof uiData.service_name === "string"
+                      ? uiData.service_name
+                      : undefined
+                  }
+                  initialDate={
+                    typeof uiData.date === "string" ? uiData.date : undefined
+                  }
+                  slots={uiSlots}
+                  disabled={isSending || limitReached}
+                  onConfirm={(booking) => {
+                    onSendMessage(
+                      `Book ${booking.service_name} on ${booking.date} at ${booking.time} for ${booking.customer_name}`,
+                      { type: "book", ...booking },
+                    );
+                  }}
+                />
+              )}
+
               {slip && <BookingSlip slip={slip} />}
             </div>
           );

@@ -64,7 +64,10 @@ export default function App() {
     }
   }, [handleIngest]);
 
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (
+    text: string,
+    action?: Record<string, unknown>,
+  ) => {
     if (!session || isSending || turnsRemaining <= 0) return;
 
     const userMsg: ChatMessage = {
@@ -78,7 +81,7 @@ export default function App() {
     setIsSending(true);
 
     try {
-      const data = await sendChat(session.session_id, text);
+      const data = await sendChat(session.session_id, text, action);
       setTurnsRemaining(data.turns_remaining);
       setEvents(data.events);
       const fresh = data.events.filter((e) => !seenEventIds.current.has(e.id));
@@ -91,6 +94,8 @@ export default function App() {
           role: "assistant",
           content: data.reply,
           bookingEventId: booking?.id,
+          uiType: data.ui_type,
+          uiData: data.ui_data,
         },
       ]);
     } catch (err) {
@@ -103,6 +108,21 @@ export default function App() {
     } finally {
       setIsSending(false);
     }
+  };
+
+  const handleOpenBooking = (serviceName?: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `picker-${Date.now()}`,
+        role: "assistant",
+        content: serviceName
+          ? `Pick a date and time for ${serviceName}:`
+          : "Choose a service, date, and time below:",
+        uiType: "booking_picker",
+        uiData: serviceName ? { service_name: serviceName } : {},
+      },
+    ]);
   };
 
   const handleReset = () => {
@@ -175,13 +195,14 @@ export default function App() {
       <main id="chat" className="mx-auto w-full max-w-[84rem] flex-1 px-5 py-5 sm:px-8">
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_26rem]">
           <ChatPanel
-            businessName={session.profile.business_name}
+            profile={session.profile}
             messages={messages}
             events={events}
             turnsRemaining={turnsRemaining}
             isSending={isSending}
             error={chatError}
-            onSendMessage={(text) => void handleSendMessage(text)}
+            onSendMessage={(text, action) => void handleSendMessage(text, action)}
+            onOpenBooking={handleOpenBooking}
             onReset={handleReset}
           />
 

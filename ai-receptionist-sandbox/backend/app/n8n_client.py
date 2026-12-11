@@ -16,7 +16,7 @@ async def trigger_booking(session_id: str, business_name: str, args: dict) -> tu
     }
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=3.5) as client:
             resp = await client.post(
                 settings.n8n_webhook_url,
                 headers={"X-Demo-Secret": settings.n8n_demo_secret},

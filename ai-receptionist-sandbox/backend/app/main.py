@@ -90,7 +90,9 @@ async def chat(payload: ChatRequest) -> ChatResponse:
             detail="Demo turn limit (15) reached for this session.",
         )
 
-    reply, events = await run_chat_turn(session, payload.message)
+    reply, events, ui_type, ui_data, quick_replies = await run_chat_turn(
+        session, payload.message, action=payload.action
+    )
     session["turns"] = session.get("turns", 0) + 1
     await session_store.set(payload.session_id, session, ttl=SESSION_TTL_SECONDS)
 
@@ -98,4 +100,7 @@ async def chat(payload: ChatRequest) -> ChatResponse:
         reply=reply,
         turns_remaining=MAX_CHAT_TURNS - session["turns"],
         events=[EventLogItem.model_validate(item) for item in events],
+        ui_type=ui_type,
+        ui_data=ui_data,
+        quick_replies=quick_replies,
     )

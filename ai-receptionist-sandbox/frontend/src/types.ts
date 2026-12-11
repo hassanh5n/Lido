@@ -35,12 +35,17 @@ export interface ChatResponse {
   reply: string;
   turns_remaining: number;
   events: EventLogItem[];
+  ui_type?: string | null;
+  ui_data?: Record<string, unknown>;
+  quick_replies?: string[];
 }
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  /** Set when this reply triggered a successful booking tool call. */
+  /** Set when this reply triggered a booking tool call. */
   bookingEventId?: string;
+  uiType?: string | null;
+  uiData?: Record<string, unknown>;
 }
