@@ -1,4 +1,7 @@
 import asyncio
+import json
+import re
+from dataclasses import dataclass, field
 from urllib.parse import urldefrag, urljoin, urlparse
 
 import httpx
@@ -7,141 +10,394 @@ from bs4 import BeautifulSoup
 from fastapi import HTTPException
 
 from app.config import settings
+from app.schemas import ServiceItem
 from app.security import assert_public_url
+from app.table_parser import detect_currency, parse_price_tables
 
-SIGNAL_KEYWORDS = (
-    "service",
-    "treatment",
-    "price",
-    "pricing",
-    "menu",
-    "book",
-    "hour",
-    "contact",
-    "about",
-    "faq",
+MAX_SUBPAGES = 5
+PAGE_CHAR_CAP = 5000
+TOTAL_CHAR_CAP = 16000
+MAX_HTML_BYTES = 3_000_000
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0 Safari/537.36 ReceptionistBot/1.1"
+    ),
+    "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+# (priority, pattern) matched against the URL path words + anchor text. Lower = fetched first.
+LINK_RULES = [
+    (0, re.compile(r"\b(services?|treatments?|pricing|prices?|price list|rates?|rate card|menu|packages?|offerings?)\b")),
+    (1, re.compile(r"\b(book(ing)?|appointments?|reservations?)\b")),
+    (2, re.compile(r"\b(contact|locations?|branch(es)?|hours|visit|find us)\b")),
+    (3, re.compile(r"\b(about|faqs?)\b")),
+]
+LINK_NEGATIVE = re.compile(
+    r"customer service|terms of service|service agreement|careers?|jobs?|privacy|shipping|refund|returns?|cookie"
 )
+BLOCKED_PATH = re.compile(
+    r"/(products?|collections?|cart|account|checkout|search|blogs?|news|policies|login|register|wp-admin|tag)(/|$)", re.I
+)
+SKIP_EXT = (".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".pdf", ".zip", ".mp4", ".css", ".js", ".ico")
+CANDIDATE_PATHS = ("/services", "/pages/services", "/pricing", "/menu", "/price-list", "/treatments")
+BOOKING_TEXT = re.compile(r"\b(book|appointment|reserve|reservation)\b", re.I)
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ReceptionistBot/1.0)"}
+PRICE_ANY_RE = re.compile(r"(?:PKR|Rs\.?|₨|USD|AED|\$|£|€)\s*\d|\d[\d,]{2,}\s*(?:PKR|Rs\.?|/-)", re.I)
+HOURS_RE = re.compile(
+    r"(?i)(?:\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b(?:daily|every ?day|open(?:ing)? hours?|hours?)\b)"
+    r".{0,60}?\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)"
+)
+NOISE_SELECTORS = [
+    "script", "style", "noscript", "svg", "iframe", "template",
+    "#cart", "[id*='cart-drawer']", "[class*='cart-drawer']", "[id*='mini-cart']", "[class*='mini-cart']",
+    "[id*='cookie']", "[class*='cookie']",
+]
 
+
+@dataclass
+class PageData:
+    url: str
+    prose: str
+    services: list[ServiceItem]
+    hints: dict[str, list[str]]
+    links: list[tuple[str, str]]
+    currency: str
+    products: set[str] = field(default_factory=set)  # normalized names of retail product links
+
+
+@dataclass
+class ScrapeResult:
+    text: str
+    pages_scraped: int
+    services: list[ServiceItem] = field(default_factory=list)
+    currency: str = ""
+    booking_url: str = ""
+    hints: dict[str, list[str]] = field(default_factory=dict)
+    products: set[str] = field(default_factory=set)
+    warnings: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- networking
 
 async def _ssrf_request_hook(request: httpx.Request) -> None:
     """Re-validate every outbound URL (including redirect targets) before connecting."""
     await asyncio.to_thread(assert_public_url, str(request.url))
 
 
-def _extract_text(html: str) -> str:
-    return (trafilatura.extract(html, include_tables=True, include_comments=False) or "").strip()
-
-
-def _collect_subpage_urls(homepage_url: str, html: str) -> list[str]:
-    base_parsed = urlparse(homepage_url)
-    base_clean, _ = urldefrag(homepage_url)
-    soup = BeautifulSoup(html, "html.parser")
-    scored: list[tuple[int, int, str]] = []
-    seen = {base_clean.rstrip("/")}
-
-    for idx, tag in enumerate(soup.find_all("a", href=True)):
-        href = tag["href"].strip()
-        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
-            continue
-
-        resolved, _ = urldefrag(urljoin(homepage_url, href))
-        parsed = urlparse(resolved)
-        if parsed.scheme not in ("http", "https") or parsed.netloc != base_parsed.netloc:
-            continue
-
-        normalized = resolved.rstrip("/")
-        if normalized in seen:
-            continue
-
-        haystack = f"{parsed.path} {tag.get_text(' ', strip=True)}".lower()
-        match_ranks = [
-            rank for rank, kw in enumerate(SIGNAL_KEYWORDS) if kw in haystack
-        ]
-        if match_ranks:
-            seen.add(normalized)
-            scored.append((min(match_ranks), idx, resolved))
-
-    scored.sort(key=lambda item: (item[0], item[1]))
-    return [url for _, _, url in scored[:4]]
-
-
-async def _fetch_jina_fallback(url: str) -> str:
-    headers = dict(HEADERS)
-    if settings.jina_api_key:
-        headers["Authorization"] = f"Bearer {settings.jina_api_key}"
-
-    async with httpx.AsyncClient(
-        timeout=6.0,
-        follow_redirects=True,
-        max_redirects=3,
-        headers=headers,
-        event_hooks={"request": [_ssrf_request_hook]},
-    ) as client:
-        try:
-            resp = await client.get(f"https://r.jina.ai/{url}")
-            if resp.is_success:
-                return resp.text.strip()
-        except httpx.HTTPError:
-            return ""
-    return ""
-
-
-async def scrape_website(url: str) -> tuple[str, int]:
-    """Scrape homepage and up to 4 relevant internal subpages, returning (text, pages_scraped)."""
-    safe_url = await asyncio.to_thread(assert_public_url, url)
-    sections: list[str] = []
-    pages_scraped = 0
-
-    async with httpx.AsyncClient(
-        timeout=5.0,
+def _client(timeout: float = 8.0) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout, connect=4.0),
         follow_redirects=True,
         max_redirects=3,
         headers=HEADERS,
         event_hooks={"request": [_ssrf_request_hook]},
+    )
+
+
+async def _get_html(client: httpx.AsyncClient, url: str) -> httpx.Response | None:
+    try:
+        resp = await client.get(url)
+    except (httpx.HTTPError, HTTPException):
+        return None
+    ctype = resp.headers.get("content-type", "")
+    if not resp.is_success or ("html" not in ctype and ctype) or len(resp.content) > MAX_HTML_BYTES:
+        return None
+    return resp
+
+
+async def _fetch_jina(url: str) -> str:
+    headers = dict(HEADERS)
+    if settings.jina_api_key:
+        headers["Authorization"] = f"Bearer {settings.jina_api_key}"
+    async with httpx.AsyncClient(
+        timeout=12.0, follow_redirects=True, max_redirects=3, headers=headers,
+        event_hooks={"request": [_ssrf_request_hook]},
     ) as client:
-        homepage_html = ""
-        homepage_final_url = safe_url
+        try:
+            resp = await client.get(f"https://r.jina.ai/{url}")
+            return resp.text.strip() if resp.is_success else ""
+        except (httpx.HTTPError, HTTPException):
+            return ""
+
+
+# ---------------------------------------------------------------- link selection
+
+def _host(url: str) -> str:
+    host = urlparse(url).netloc.lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _extract_links(soup: BeautifulSoup, base_url: str) -> list[tuple[str, str]]:
+    links = []
+    for tag in soup.find_all("a", href=True):
+        href = tag["href"].strip()
+        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+            continue
+        resolved, _ = urldefrag(urljoin(base_url, href))
+        if urlparse(resolved).scheme in ("http", "https"):
+            links.append((resolved, tag.get_text(" ", strip=True)))
+    return links
+
+
+def _rank_links(base_url: str, links: list[tuple[str, str]]) -> list[str]:
+    seen = {urldefrag(base_url)[0].rstrip("/")}
+    scored: list[tuple[int, int, str]] = []
+    for idx, (url, text) in enumerate(links):
+        parsed = urlparse(url)
+        key = url.rstrip("/")
+        if (
+            _host(url) != _host(base_url)
+            or key in seen
+            or BLOCKED_PATH.search(parsed.path)
+            or parsed.path.lower().endswith(SKIP_EXT)
+        ):
+            continue
+        words = re.sub(r"[-_/.]+", " ", parsed.path.lower()) + " " + text.lower()
+        if LINK_NEGATIVE.search(words):
+            continue
+        ranks = [prio for prio, pat in LINK_RULES if pat.search(words)]
+        if ranks:
+            seen.add(key)
+            scored.append((min(ranks), idx, url))
+    scored.sort()
+    return [u for _, _, u in scored[:MAX_SUBPAGES]]
+
+
+PRODUCT_PATH = re.compile(r"/products?/", re.I)
+
+
+def _product_names(links: list[tuple[str, str]]) -> set[str]:
+    """Anchor texts that link to /product(s)/ pages are retail items, never bookable services."""
+    names = set()
+    for url, text in links:
+        if PRODUCT_PATH.search(urlparse(url).path):
+            norm = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+            if norm:
+                names.add(norm)
+    return names
+
+
+def _find_booking_url(base_url: str, links: list[tuple[str, str]]) -> str:
+    for url, text in links:
+        if BOOKING_TEXT.search(text) and len(text) < 40:
+            return url
+    return ""
+
+
+# ---------------------------------------------------------------- page processing
+
+def _extract_hints(soup: BeautifulSoup) -> dict[str, list[str]]:
+    """Cheap, reliable facts: metadata, JSON-LD, tel:/mailto: links (with their branch heading), hours lines."""
+    hints: dict[str, list[str]] = {"site": [], "phones": [], "emails": [], "hours": [], "address": []}
+
+    if soup.title and soup.title.string:
+        hints["site"].append(f"title: {soup.title.string.strip()}")
+    for prop in ("og:site_name", "description", "og:description"):
+        tag = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
+        if tag and tag.get("content", "").strip():
+            hints["site"].append(f"{prop}: {tag['content'].strip()[:240]}")
+
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        stack = data if isinstance(data, list) else [data]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, list):
+                stack.extend(node)
+                continue
+            if not isinstance(node, dict):
+                continue
+            stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+            ntype = json.dumps(node.get("@type", ""))
+            if not re.search(r"Business|Salon|Spa|Store|Restaurant|Clinic|Organization|Dentist|Physician", ntype):
+                continue
+            if node.get("name"):
+                hints["site"].append(f"schema name: {node['name']}")
+            if node.get("telephone"):
+                hints["phones"].append(str(node["telephone"]))
+            addr = node.get("address")
+            if isinstance(addr, dict):
+                parts = [addr.get(k) for k in ("streetAddress", "addressLocality", "addressRegion", "addressCountry")]
+                hints["address"].append(", ".join(str(p) for p in parts if p and not isinstance(p, dict)))
+            elif isinstance(addr, str):
+                hints["address"].append(addr)
+            oh = node.get("openingHours")
+            if oh:
+                hints["hours"].append(" ".join(oh) if isinstance(oh, list) else str(oh))
+            for spec in node.get("openingHoursSpecification", []) or []:
+                if isinstance(spec, dict):
+                    days = spec.get("dayOfWeek", "")
+                    days = ", ".join(days) if isinstance(days, list) else str(days)
+                    hints["hours"].append(f"{days} {spec.get('opens', '')}-{spec.get('closes', '')}".strip())
+
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        if href.lower().startswith("tel:"):
+            number = href[4:].strip()
+            heading = a.find_previous(["h1", "h2", "h3", "h4", "h5", "h6"])
+            label = heading.get_text(" ", strip=True)[:40] if heading else ""
+            hints["phones"].append(f"{label}: {number}" if label else number)
+        elif href.lower().startswith("mailto:"):
+            hints["emails"].append(href[7:].split("?")[0].strip())
+
+    for node in soup.find_all(string=True):
+        if node.parent.name in ("script", "style", "noscript", "template"):
+            continue
+        line = " ".join(str(node).split())
+        if line and len(line) < 200 and HOURS_RE.search(line):
+            hints["hours"].append(line)
+
+    return {k: list(dict.fromkeys(v)) for k, v in hints.items() if v}
+
+
+def _strip_noise(soup: BeautifulSoup) -> None:
+    for selector in NOISE_SELECTORS:
+        for el in soup.select(selector):
+            el.decompose()
+
+
+def _plain_text(soup: BeautifulSoup) -> str:
+    lines = [" ".join(l.split()) for l in soup.get_text("\n").splitlines()]
+    return "\n".join(dict.fromkeys(l for l in lines if l))  # drops repeated menu/footer lines
+
+
+def _prose(soup: BeautifulSoup) -> str:
+    html = str(soup)
+    extracted = (
+        trafilatura.extract(
+            html, include_tables=False, include_comments=False, include_links=False, favor_recall=True
+        )
+        or ""
+    ).strip()
+    # trafilatura is built for articles; on landing pages it can discard nearly everything.
+    return extracted if len(extracted) >= 300 else _plain_text(soup)
+
+
+def process_page(html: str, url: str, fallback_currency: str = "") -> PageData:
+    soup = BeautifulSoup(html, "html.parser")
+    links = _extract_links(soup, url)
+    currency = detect_currency(soup.get_text(" ")) or fallback_currency
+    hints = _extract_hints(soup)
+    _strip_noise(soup)
+    services = parse_price_tables(soup, currency).services
+    return PageData(
+        url=url, prose=_prose(soup), services=services, hints=hints, links=links,
+        currency=currency, products=_product_names(links),
+    )
+
+
+# ---------------------------------------------------------------- orchestration
+
+def _merge_hints(pages: list[PageData], booking_url: str) -> dict[str, list[str]]:
+    merged: dict[str, list[str]] = {}
+    for page in pages:
+        for key, vals in page.hints.items():
+            merged.setdefault(key, [])
+            merged[key].extend(v for v in vals if v not in merged[key])
+    if booking_url:
+        merged["booking page"] = [booking_url]
+    return merged
+
+
+def _format_hints(hints: dict[str, list[str]]) -> str:
+    if not hints:
+        return ""
+    lines = ["=== QUICK FACTS (page metadata, structured data, links) ==="]
+    lines += [f"{key}: " + " | ".join(vals[:10]) for key, vals in hints.items()]
+    return "\n".join(lines)
+
+
+async def scrape_website(url: str) -> ScrapeResult:
+    """Scrape the homepage and the most relevant internal pages.
+
+    Price tables are parsed deterministically (see table_parser); everything else is returned
+    as prose for the LLM.
+    """
+    safe_url = await asyncio.to_thread(assert_public_url, url)
+    warnings: list[str] = []
+    pages: list[PageData] = []
+
+    async with _client() as client:
         try:
             home_resp = await client.get(safe_url)
-            if home_resp.is_success:
-                homepage_html = home_resp.text
-                homepage_final_url = str(home_resp.url)
-                pages_scraped += 1
-                home_text = _extract_text(homepage_html)
-                if home_text:
-                    sections.append(f"\n--- PAGE: {homepage_final_url} ---\n{home_text}")
         except httpx.HTTPError:
-            homepage_html = ""
+            home_resp = None
+        home: PageData | None = None
+        if home_resp is not None and home_resp.is_success and len(home_resp.content) <= MAX_HTML_BYTES:
+            home = process_page(home_resp.text, str(home_resp.url))
+            pages.append(home)
+        else:
+            warnings.append("The homepage could not be fetched directly; used a fallback renderer.")
 
-        if homepage_html:
-            subpage_urls = _collect_subpage_urls(homepage_final_url, homepage_html)
-            if subpage_urls:
-                responses = await asyncio.gather(
-                    *(client.get(sub_url) for sub_url in subpage_urls),
-                    return_exceptions=True,
-                )
-                for sub_url, resp in zip(subpage_urls, responses):
-                    if isinstance(resp, Exception) or not resp.is_success:
-                        continue
-                    pages_scraped += 1
-                    sub_text = _extract_text(resp.text)
-                    if sub_text:
-                        sections.append(f"\n--- PAGE: {resp.url} ---\n{sub_text}")
-
-    combined_text = "\n".join(sections).strip()
-
-    if len(combined_text) < 300:
-        jina_text = await _fetch_jina_fallback(safe_url)
-        if jina_text and len(jina_text) > len(combined_text):
-            combined_text = f"\n--- PAGE: {safe_url} ---\n{jina_text}".strip()
-            pages_scraped = max(pages_scraped, 1)
-
-    if len(combined_text) < 100:
-        raise HTTPException(
-            status_code=422,
-            detail="Could not extract readable text from this website.",
+        base = str(home_resp.url) if home_resp is not None and home_resp.is_success else safe_url
+        sub_urls = _rank_links(base, home.links) if home else []
+        has_services_page = any(
+            LINK_RULES[0][1].search(re.sub(r"[-_/.]+", " ", urlparse(u).path.lower())) for u in sub_urls
         )
+        if home and not has_services_page:
+            probes = [urljoin(base, p) for p in CANDIDATE_PATHS if urljoin(base, p).rstrip("/") not in {u.rstrip("/") for u in sub_urls}]
+            found = [r for r in await asyncio.gather(*(_get_html(client, p) for p in probes[:4])) if r is not None]
+            sub_urls = [str(r.url) for r in found[:2]] + sub_urls
+            sub_urls = list(dict.fromkeys(sub_urls))[:MAX_SUBPAGES]
+            fetched = {str(r.url): r for r in found}
+        else:
+            fetched = {}
 
-    return combined_text[:25000], pages_scraped
+        todo = [u for u in sub_urls if u not in fetched]
+        responses = await asyncio.gather(*(_get_html(client, u) for u in todo))
+        fetched.update({u: r for u, r in zip(todo, responses) if r is not None})
+
+    fallback_currency = home.currency if home else ""
+    for u in sub_urls:
+        resp = fetched.get(u)
+        if resp is not None:
+            pages.append(process_page(resp.text, str(resp.url), fallback_currency))
+
+    services = [s for p in pages for s in p.services]
+    all_prose = "\n".join(p.prose for p in pages)
+    booking_url = _find_booking_url(base, home.links) if home else ""
+
+    # JS-rendered shell, blocked bot, or no prices anywhere: ask the Jina reader for a rendered copy.
+    thin = len(all_prose) < 500 and not services
+    no_prices = not services and not PRICE_ANY_RE.search(all_prose)
+    if thin or no_prices:
+        targets = [safe_url] + [u for u in sub_urls if LINK_RULES[0][1].search(re.sub(r"[-_/.]+", " ", urlparse(u).path.lower()))][:1]
+        rendered = await asyncio.gather(*(_fetch_jina(t) for t in targets))
+        extra = [(t, r[:8000]) for t, r in zip(targets, rendered) if r and (thin or PRICE_ANY_RE.search(r))]
+        if extra:
+            warnings.append("Site content looked JavaScript-rendered; used a fallback renderer for part of it.")
+            for t, r in extra:
+                pages.append(PageData(url=t, prose=r, services=[], hints={}, links=[], currency=""))
+            all_prose = "\n".join(p.prose for p in pages)
+
+    if len(all_prose) < 100 and not services:
+        raise HTTPException(status_code=422, detail="Could not extract readable text from this website.")
+
+    # Pages most likely to hold services/prices first, so truncation never cuts them off.
+    def page_rank(p: PageData) -> int:
+        words = re.sub(r"[-_/.]+", " ", urlparse(p.url).path.lower())
+        return min([prio for prio, pat in LINK_RULES if pat.search(words)] or [4 if urlparse(p.url).path.strip("/") else 2])
+
+    sections = []
+    for p in sorted(pages, key=page_rank):
+        if p.prose.strip():
+            sections.append(f"--- PAGE: {p.url} ---\n{p.prose.strip()[:PAGE_CHAR_CAP]}")
+
+    hints = _merge_hints(pages, booking_url)
+    text = "\n\n".join(filter(None, [_format_hints(hints), *sections]))[:TOTAL_CHAR_CAP]
+    return ScrapeResult(
+        text=text,
+        pages_scraped=len(pages),
+        services=services,
+        currency=fallback_currency,
+        booking_url=booking_url,
+        hints=hints,
+        products=set().union(*(p.products for p in pages)) if pages else set(),
+        warnings=warnings,
+    )

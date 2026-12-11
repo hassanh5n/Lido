@@ -10,7 +10,8 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from app.config import settings
-from app.llm_service import extract_profile, run_chat_turn
+from app.llm_service import run_chat_turn
+from app.profile_builder import build_profile
 from app.schemas import (
     ChatRequest,
     ChatResponse,
@@ -65,7 +66,7 @@ app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://lido-ai.vercel.app/"],
+    allow_origins=settings.allowed_origins,  # origins never have a trailing slash
     allow_methods=["POST", "GET"],
     allow_headers=["Content-Type"],
     expose_headers=["Retry-After", "X-RateLimit-Reset"],
@@ -83,17 +84,17 @@ async def ingest(request: Request, payload: IngestRequest) -> IngestResponse:
     safe_url = await asyncio.to_thread(assert_public_url, payload.url)
 
     scrape_start = time.perf_counter()
-    raw_context, pages_scraped = await scrape_website(safe_url)
+    scrape = await scrape_website(safe_url)
     scrape_ms = int((time.perf_counter() - scrape_start) * 1000)
 
-    profile = await extract_profile(raw_context)
+    profile, warnings = await build_profile(scrape)
     session_id = str(uuid.uuid4())
 
     session_data = {
         "session_id": session_id,
         "url": safe_url,
         "profile": profile.model_dump(),
-        "context": raw_context,
+        "context": scrape.text,
         "messages": [],
         "events": [],
         "turns": 0,
@@ -103,9 +104,10 @@ async def ingest(request: Request, payload: IngestRequest) -> IngestResponse:
     return IngestResponse(
         session_id=session_id,
         url=safe_url,
-        pages_scraped=pages_scraped,
+        pages_scraped=scrape.pages_scraped,
         scrape_ms=scrape_ms,
         profile=profile,
+        warnings=warnings,
     )
 
 

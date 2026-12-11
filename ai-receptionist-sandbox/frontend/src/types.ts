@@ -1,7 +1,19 @@
+export interface PriceOption {
+  label: string;
+  price: string;
+  original_price?: string;
+}
+
 export interface ServiceItem {
   name: string;
   duration: string;
+  /** Display string: a single price or a range such as "Rs. 3,500 - 6,000". */
   price: string;
+  category?: string;
+  /** Per-tier prices (e.g. Standard / Private Room, Senior / Master). */
+  options?: PriceOption[];
+  includes?: string[];
+  notes?: string;
 }
 
 export interface BusinessProfile {
@@ -19,6 +31,7 @@ export interface IngestResponse {
   pages_scraped: number;
   scrape_ms: number;
   profile: BusinessProfile;
+  warnings?: string[];
 }
 
 export interface EventLogItem {

@@ -1,21 +1,12 @@
 import json
-import re
 import time
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from openai import APIError, AsyncOpenAI, BadRequestError, RateLimitError
+from openai import APIError, AsyncOpenAI, RateLimitError
 
 from app.config import settings
 from app.n8n_client import trigger_booking
-from app.schemas import BusinessProfile
-
-EXTRACTION_SYSTEM_PROMPT = (
-    "Extract business info from the website text as compact single-line JSON:\n"
-    '{"business_name":"","business_type":"","location":"","opening_hours":"","contact_info":"","services":[{"name":"","duration":"","price":""}]}\n'
-    "Include all services/treatments with their price (e.g. '3,500-5,500 PKR') and duration if shown. "
-    "Omit 'duration' if absent. Use 'Not listed' for missing business fields. Never invent data."
-)
 
 RECEPTIONIST_PROMPT_TEMPLATE = """You are the AI receptionist for {business_name} ({business_type}).
 RULES:
@@ -27,6 +18,10 @@ RULES:
 
 PROFILE SUMMARY:
 {profile_summary}
+
+SERVICES (category | name | duration | price per tier):
+{services_text}
+When a price depends on level or room, name the tiers briefly or ask which one the customer wants.
 
 WEBSITE CONTEXT:
 {raw_context}"""
@@ -107,65 +102,32 @@ def _check_availability(args: dict) -> tuple[dict, str]:
     return result, "success"
 
 
-def _parse_profile_json(raw: str) -> BusinessProfile:
-    """Parse complete or slightly truncated BusinessProfile JSON safely."""
-    text = raw.strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        candidate = text[start : end + 1]
-        try:
-            return BusinessProfile.model_validate(json.loads(candidate))
-        except Exception:
-            pass
+def _services_for_prompt(services: list[dict], limit: int = 6000) -> str:
+    """Compact, tier-aware service list for the system prompt (keeps token use bounded)."""
+    def line(s: dict, detailed: bool) -> str:
+        head = " | ".join(p for p in (s.get("category", ""), s["name"]) if p)
+        dur = s.get("duration", "")
+        extras = [dur] if dur and dur != "Not listed" else []
+        if detailed and s.get("options"):
+            tiers = "; ".join(
+                f"{o['label']}: {o['price']}" + (f" (was {o['original_price']})" if o.get("original_price") else "")
+                if o.get("label") else o["price"]
+                for o in s["options"]
+            )
+            extras.append(tiers)
+        else:
+            extras.append(s.get("price", "Not listed"))
+        if s.get("includes"):
+            extras.append("includes " + ", ".join(s["includes"]))
+        if s.get("notes"):
+            extras.append(s["notes"])
+        return f"- {head} | " + " | ".join(extras)
 
-    # Recover partial JSON if max_tokens cut off inside the services array.
-    if start != -1:
-        snippet = text[start:]
-        services_pos = snippet.find('"services"')
-        if services_pos != -1:
-            last_obj_end = snippet.rfind("}")
-            if last_obj_end > services_pos:
-                repaired = snippet[: last_obj_end + 1].rstrip(", \n\r\t") + "]}"
-                try:
-                    return BusinessProfile.model_validate(json.loads(repaired))
-                except Exception:
-                    pass
-
-    raise ValueError("Could not parse BusinessProfile JSON")
-
-
-async def extract_profile(raw_context: str) -> BusinessProfile:
-    """Extract structured BusinessProfile JSON from scraped website text."""
-    client = _get_client()
-    compact_ctx = re.sub(r"[ \t]+", " ", re.sub(r"\|\s*(?=\|)", "", raw_context))[:9200]
-
-    for use_json_mode, snippet in ((True, compact_ctx), (False, compact_ctx[:6000])):
-        kwargs: dict = {
-            "model": settings.llm_model,
-            "temperature": 0.0,
-            "max_tokens": 2000,
-            "messages": [
-                {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
-                {"role": "user", "content": snippet},
-            ],
-            **_model_extra_kwargs(),
-        }
-        if use_json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
-        try:
-            resp = await client.chat.completions.create(**kwargs)
-            content = resp.choices[0].message.content or "{}"
-            return _parse_profile_json(content)
-        except BadRequestError:
-            continue
-        except Exception:
-            break
-
-    return BusinessProfile(
-        business_name="Business",
-        business_type="Service Business",
-    )
+    for detailed in (True, False):
+        text = "\n".join(line(s, detailed) for s in services)
+        if len(text) <= limit or not detailed:
+            return text[:limit]
+    return ""
 
 
 def _fast_intent_response(
@@ -330,7 +292,6 @@ async def run_chat_turn(
             "location": profile.get("location", "Not listed"),
             "opening_hours": profile.get("opening_hours", "Not listed"),
             "contact_info": profile.get("contact_info", "Not listed"),
-            "services": profile.get("services", []),
         },
         ensure_ascii=False,
     )
@@ -338,7 +299,8 @@ async def run_chat_turn(
         business_name=profile.get("business_name", "Business"),
         business_type=profile.get("business_type", "Service Business"),
         profile_summary=profile_summary,
-        raw_context=session.get("context", "")[:6000],
+        services_text=_services_for_prompt(profile.get("services", [])) or "None listed",
+        raw_context=session.get("context", "")[:5000],
     )
 
     messages: list[dict] = [

@@ -46,7 +46,18 @@ export function ProfileCard({ profile }: { profile: BusinessProfile }) {
         ) : (
           <ul className="-mx-1 mt-1 max-h-56 divide-y divide-ink/10 overflow-y-auto px-1">
             {profile.services.map((s, i) => (
-              <li key={`${s.name}-${i}`} className="flex items-baseline justify-between gap-4 py-2.5 text-sm">
+              <li
+                key={`${s.name}-${i}`}
+                title={[
+                  s.category,
+                  ...(s.options ?? []).map((o) => `${o.label ? o.label + ": " : ""}${o.price}`),
+                  s.includes?.length ? `Includes: ${s.includes.join(", ")}` : "",
+                  s.notes,
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+                className="flex items-baseline justify-between gap-4 py-2.5 text-sm"
+              >
                 <span className="min-w-0 text-ink">{s.name}</span>
                 <span className="flex shrink-0 items-baseline gap-3 tnum">
                   {s.duration !== NOT_LISTED && <span className="text-ink3">{s.duration}</span>}

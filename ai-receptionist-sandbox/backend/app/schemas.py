@@ -1,10 +1,23 @@
 from pydantic import BaseModel, Field
 
 
+class PriceOption(BaseModel):
+    """One price tier of a service, e.g. 'Standard / Level 1 (Senior)' -> 'Rs. 3,500'."""
+
+    label: str = ""
+    price: str
+    original_price: str = ""  # set when the site shows a regular price and a promo price
+
+
 class ServiceItem(BaseModel):
     name: str
     duration: str = "Not listed"
+    # Display string kept for UI compatibility: a single price or a range ("Rs. 3,500 - 6,000").
     price: str = "Not listed"
+    category: str = ""
+    options: list[PriceOption] = Field(default_factory=list)
+    includes: list[str] = Field(default_factory=list)  # for packages
+    notes: str = ""
 
 
 class BusinessProfile(BaseModel):
@@ -26,6 +39,7 @@ class IngestResponse(BaseModel):
     pages_scraped: int
     scrape_ms: int
     profile: BusinessProfile
+    warnings: list[str] = Field(default_factory=list)
 
 
 class EventLogItem(BaseModel):
