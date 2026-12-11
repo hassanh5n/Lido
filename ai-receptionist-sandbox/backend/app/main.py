@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import time
 import uuid
 
@@ -25,10 +26,80 @@ from app.session_store import session_store
 
 MAX_CHAT_TURNS = 15
 SESSION_TTL_SECONDS = 7200
-INGEST_WINDOW_SECONDS = 3600
+MAX_REQUEST_BYTES = 16_384
+
+
+def client_ip(request: Request) -> str:
+    # Render's Cloudflare edge overwrites CF-Connecting-IP; X-Forwarded-For is caller-appendable.
+    if settings.app_env.lower() == "production":
+        forwarded_ip = request.headers.get("cf-connecting-ip", "").strip()
+        try:
+            return str(ipaddress.ip_address(forwarded_ip))
+        except ValueError:
+            pass
+    return get_remote_address(request)
+
+
+class RequestTooLarge(Exception):
+    pass
+
+
+class RequestSecurityMiddleware:
+    """Bound request bodies before JSON parsing and add baseline browser headers."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def secure_send(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.extend([
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+                ])
+                if settings.app_env.lower() == "production":
+                    headers.append((b"strict-transport-security", b"max-age=31536000"))
+                message["headers"] = headers
+            await send(message)
+
+        content_length = next(
+            (value for key, value in scope.get("headers", []) if key.lower() == b"content-length"),
+            None,
+        )
+        if content_length:
+            try:
+                if int(content_length) > MAX_REQUEST_BYTES:
+                    await JSONResponse({"detail": "Request body is too large."}, status_code=413)(scope, receive, secure_send)
+                    return
+            except ValueError:
+                await JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)(scope, receive, secure_send)
+                return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > MAX_REQUEST_BYTES:
+                    raise RequestTooLarge
+            return message
+
+        try:
+            await self.app(scope, limited_receive, secure_send)
+        except RequestTooLarge:
+            await JSONResponse({"detail": "Request body is too large."}, status_code=413)(scope, receive, secure_send)
 
 limiter = Limiter(
-    key_func=get_remote_address,
+    key_func=client_ip,
     storage_uri=settings.redis_url,
 )
 
@@ -37,30 +108,38 @@ async def rate_limit_exceeded_handler(
     request: Request, exc: RateLimitExceeded
 ) -> JSONResponse:
     """Return a friendly 429 payload with remaining cooldown seconds."""
-    retry_after = INGEST_WINDOW_SECONDS
+    retry_after = 60
+    window_seconds = 60
     view_rate_limit = getattr(request.state, "view_rate_limit", None)
     if view_rate_limit is not None:
         limit_item, args = view_rate_limit
         try:
+            window_seconds = int(limit_item.get_expiry())
             reset_ts, _ = request.app.state.limiter.limiter.get_window_stats(
                 limit_item, *args
             )
             retry_after = max(1, int(reset_ts - time.time()))
         except Exception:
-            retry_after = INGEST_WINDOW_SECONDS
+            retry_after = window_seconds
 
     return JSONResponse(
         {
-            "detail": "You have reached the hourly limit of 3 live site demos.",
+            "detail": "Request rate limit exceeded. Please wait before trying again.",
             "retry_after_seconds": retry_after,
-            "window_seconds": INGEST_WINDOW_SECONDS,
+            "window_seconds": window_seconds,
         },
         status_code=429,
         headers={"Retry-After": str(retry_after)},
     )
 
 
-app = FastAPI(title="Lido Sandbox API")
+app = FastAPI(
+    title="Lido Sandbox API",
+    docs_url=None if settings.app_env.lower() == "production" else "/docs",
+    redoc_url=None if settings.app_env.lower() == "production" else "/redoc",
+    openapi_url=None if settings.app_env.lower() == "production" else "/openapi.json",
+)
+app.add_middleware(RequestSecurityMiddleware)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
@@ -75,7 +154,10 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health() -> dict:
-    return {"status": "ok", "redis": await session_store.ping()}
+    redis_available = await session_store.ping()
+    if settings.app_env.lower() == "production" and not redis_available:
+        raise HTTPException(status_code=503, detail="Shared session storage is unavailable.")
+    return {"status": "ok", "redis": redis_available}
 
 
 @app.post("/api/ingest", response_model=IngestResponse)
@@ -112,7 +194,8 @@ async def ingest(request: Request, payload: IngestRequest) -> IngestResponse:
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest) -> ChatResponse:
+@limiter.limit("10/minute")
+async def chat(request: Request, payload: ChatRequest) -> ChatResponse:
     session = await session_store.get(payload.session_id)
     if session is None:
         raise HTTPException(

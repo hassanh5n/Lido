@@ -12,10 +12,20 @@ export interface SlipData {
 
 type Bag = Record<string, unknown> | undefined;
 
+function readable(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.map(readable).filter(Boolean).join(" + ");
+  if (value && typeof value === "object") {
+    const item = value as Record<string, unknown>;
+    return readable(item.name ?? item.service_name ?? item.service);
+  }
+  return "";
+}
+
 const pick = (bag: Bag, ...keys: string[]) => {
   for (const k of keys) {
-    const v = bag?.[k];
-    if (typeof v === "string" && v.trim()) return v.trim();
+    const value = readable(bag?.[k]);
+    if (value) return value;
   }
   return "";
 };

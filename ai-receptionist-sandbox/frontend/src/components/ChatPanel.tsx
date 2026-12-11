@@ -130,6 +130,14 @@ export function ChatPanel({
           const uiSlots = Array.isArray(uiData.slots)
             ? (uiData.slots as string[])
             : undefined;
+          const serviceNames = Array.isArray(uiData.services)
+            ? uiData.services.filter((service): service is string => typeof service === "string")
+            : [];
+          const initialServices = serviceNames.length > 0
+            ? serviceNames
+            : typeof uiData.service_name === "string"
+              ? [uiData.service_name]
+              : undefined;
 
           return (
             <div key={msg.id} className="animate-rise space-y-3">
@@ -154,13 +162,7 @@ export function ChatPanel({
               {(msg.uiType === "booking_picker" || msg.uiType === "slots") && (
                 <BookingFlowCard
                   services={profile.services}
-                  initialServices={
-                    Array.isArray(uiData.services)
-                      ? (uiData.services as string[])
-                      : typeof uiData.service_name === "string"
-                        ? [uiData.service_name]
-                        : undefined
-                  }
+                  initialServices={initialServices}
                   initialDate={
                     typeof uiData.date === "string" ? uiData.date : undefined
                   }

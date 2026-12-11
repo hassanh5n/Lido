@@ -10,6 +10,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
+      - key: APP_ENV
+        value: production
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_API_KEY
@@ -19,8 +21,8 @@ services:
       - key: JINA_API_KEY
         value: ""
       - key: REDIS_URL
-        value: memory://
+        sync: false
       - key: N8N_WEBHOOK_URL
-        value: http://localhost:5678/webhook/demo-book
+        sync: false
       - key: N8N_DEMO_SECRET
-        value: dev-secret
+        sync: false

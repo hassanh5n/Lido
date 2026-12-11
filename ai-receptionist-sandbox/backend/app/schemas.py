@@ -30,7 +30,7 @@ class BusinessProfile(BaseModel):
 
 
 class IngestRequest(BaseModel):
-    url: str
+    url: str = Field(min_length=1, max_length=2048)
 
 
 class IngestResponse(BaseModel):
@@ -53,8 +53,8 @@ class EventLogItem(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    session_id: str
-    message: str
+    session_id: str = Field(min_length=36, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
+    message: str = Field(min_length=1, max_length=4000)
     action: dict | None = None
 
 

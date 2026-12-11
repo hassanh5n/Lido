@@ -19,6 +19,7 @@ PAGE_CHAR_CAP = 5000
 TOTAL_CHAR_CAP = 16000
 MAX_HTML_BYTES = 3_000_000
 MAX_SITEMAP_BYTES = 2_000_000
+MAX_JINA_BYTES = 1_000_000
 
 HEADERS = {
     "User-Agent": (
@@ -84,6 +85,16 @@ class ScrapeResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _declared_size_exceeds(headers: httpx.Headers, maximum: int) -> bool:
+    value = headers.get("content-length")
+    if not value:
+        return False
+    try:
+        return int(value) > maximum
+    except ValueError:
+        return True
+
+
 # ---------------------------------------------------------------- networking
 
 async def _ssrf_request_hook(request: httpx.Request) -> None:
@@ -95,6 +106,7 @@ def _client(timeout: float = 8.0) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=httpx.Timeout(timeout, connect=4.0),
         follow_redirects=True,
+        trust_env=False,
         max_redirects=3,
         headers=HEADERS,
         event_hooks={"request": [_ssrf_request_hook]},
@@ -103,11 +115,24 @@ def _client(timeout: float = 8.0) -> httpx.AsyncClient:
 
 async def _get_html(client: httpx.AsyncClient, url: str) -> httpx.Response | None:
     try:
-        resp = await client.get(url)
+        async with client.stream("GET", url) as response:
+            if not response.is_success:
+                return None
+            content_type = response.headers.get("content-type", "")
+            if ("html" not in content_type and content_type) or _declared_size_exceeds(response.headers, MAX_HTML_BYTES):
+                return None
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_HTML_BYTES:
+                    return None
+            resp = httpx.Response(
+                response.status_code, headers=response.headers, content=bytes(body), request=response.request
+            )
     except (httpx.HTTPError, HTTPException):
         return None
     ctype = resp.headers.get("content-type", "")
-    if not resp.is_success or ("html" not in ctype and ctype) or len(resp.content) > MAX_HTML_BYTES:
+    if not resp.is_success or ("html" not in ctype and ctype):
         return None
     return resp
 
@@ -122,12 +147,19 @@ async def _fetch_jina(url: str) -> str:
     if settings.jina_api_key:
         headers["Authorization"] = f"Bearer {settings.jina_api_key}"
     async with httpx.AsyncClient(
-        timeout=12.0, follow_redirects=True, max_redirects=3, headers=headers,
+        timeout=12.0, follow_redirects=True, max_redirects=3, headers=headers, trust_env=False,
         event_hooks={"request": [_ssrf_request_hook]},
     ) as client:
         try:
-            resp = await client.get(f"https://r.jina.ai/{url}")
-            return resp.text.strip() if resp.is_success else ""
+            async with client.stream("GET", f"https://r.jina.ai/{url}") as resp:
+                if not resp.is_success or _declared_size_exceeds(resp.headers, MAX_JINA_BYTES):
+                    return ""
+                body = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_JINA_BYTES:
+                        return ""
+                return bytes(body).decode(resp.encoding or "utf-8", errors="replace").strip()
         except (httpx.HTTPError, HTTPException):
             return ""
 
@@ -186,10 +218,16 @@ async def _sitemap_urls(client: httpx.AsyncClient, base_url: str) -> list[str]:
 
     async def read_map(url: str) -> tuple[bool, list[str]]:
         try:
-            response = await client.get(url)
-            if not response.is_success or len(response.content) > MAX_SITEMAP_BYTES:
-                return False, []
-            root = ElementTree.fromstring(response.content)
+            async with client.stream("GET", url) as response:
+                if not response.is_success or _declared_size_exceeds(response.headers, MAX_SITEMAP_BYTES):
+                    return False, []
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_SITEMAP_BYTES:
+                        return False, []
+                content = bytes(body)
+            root = ElementTree.fromstring(content)
         except (httpx.HTTPError, ElementTree.ParseError, ValueError):
             return False, []
         kind = root.tag.rsplit("}", 1)[-1].lower()
@@ -448,17 +486,17 @@ async def scrape_website(url: str) -> ScrapeResult:
 
     async with _client() as client:
         try:
-            home_resp = await client.get(safe_url)
-        except httpx.HTTPError:
+            home_resp = await _get_html(client, safe_url)
+        except (httpx.HTTPError, HTTPException):
             home_resp = None
         home: PageData | None = None
-        if home_resp is not None and home_resp.is_success and len(home_resp.content) <= MAX_HTML_BYTES:
+        if home_resp is not None:
             home = process_page(home_resp.text, str(home_resp.url))
             pages.append(home)
         else:
             warnings.append("The homepage could not be fetched directly; used a fallback renderer.")
 
-        base = str(home_resp.url) if home_resp is not None and home_resp.is_success else safe_url
+        base = str(home_resp.url) if home_resp is not None else safe_url
         sitemap_urls = await _sitemap_urls(client, base)
         candidates = list(home.links if home else [])
         candidates.extend((url, "") for url in sitemap_urls)
