@@ -1,4 +1,4 @@
-# AI Receptionist Sandbox
+# Lido AI
 
 Paste a business website and, in about eight seconds, chat with an AI receptionist trained on it. When you ask to book, the agent calls a live n8n workflow that creates a calendar event, and the request and response appear in a log beside the chat.
 
